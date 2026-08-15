@@ -1,0 +1,26 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug DiskPulse Desktop",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build DiskPulse",
+      "program": "${workspaceFolder}/DiskPulse.App/bin/Debug/net10.0-windows/DiskPulse.App.dll",
+      "cwd": "${workspaceFolder}/DiskPulse.App",
+      "console": "internalConsole",
+      "stopAtEntry": false
+    },
+    {
+      "name": "Debug DiskPulse CLI (drives)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build DiskPulse",
+      "program": "${workspaceFolder}/DiskPulse.Cli/bin/Debug/net10.0/DiskPulse.Cli.dll",
+      "args": ["drives"],
+      "cwd": "${workspaceFolder}",
+      "console": "internalConsole",
+      "stopAtEntry": false
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+# .NET build output
+**/bin/
+**/obj/
+**/out/
+**/publish/
+artifacts/
+
+# Visual Studio / IDE state
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+_ReSharper*/
+*.DotSettings.user
+
+# Test and coverage output
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+*.trx
+
+# Packages and generated files
+packages/
+*.nupkg
+*.snupkg
+project.lock.json
+
+# Logs, dumps, and local environment
+*.log
+*.tmp
+*.dmp
+.env
+.env.*
+!.env.example
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local publish profiles and signing material
+*.pubxml.user
+*.pfx
+*.snk
