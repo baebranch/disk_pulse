@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <Authors>Brian Branch</Authors>
+    <Company>Brian Branch</Company>
+    <Product>DiskPulse</Product>
+    <Description>A native Windows disk-space analyzer with an interactive radial map and JSON CLI.</Description>
+    <Copyright>Copyright © Brian Branch 2026</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryType>git</RepositoryType>
+    <NeutralLanguage>en</NeutralLanguage>
+    <Deterministic>true</Deterministic>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

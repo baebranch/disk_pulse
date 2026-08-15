@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Validate version tag
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Release tags must use vMAJOR.MINOR.PATCH (for example, v1.0.0)."
+          }
+          "value=$($tag.Substring(1))" >> $env:GITHUB_OUTPUT
+
+      - name: Restore and build solution
+        shell: pwsh
+        run: |
+          dotnet restore DiskPulse.slnx
+          dotnet build DiskPulse.slnx --configuration Release --no-restore `
+            -p:Version=${{ steps.version.outputs.value }}
+
+      - name: Publish and package Windows release
+        shell: pwsh
+        run: |
+          dotnet publish DiskPulse.App/DiskPulse.App.csproj `
+            --configuration Release --runtime win-x64 --self-contained true `
+            -p:Version=${{ steps.version.outputs.value }} -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+            --output artifacts/release/win-x64
+
+          $exe = "artifacts/release/win-x64/DiskPulse.App.exe"
+          $zip = "artifacts/release/DiskPulse-win-x64.zip"
+          Compress-Archive -Path $exe, LICENSE -DestinationPath $zip
+
+          @($exe, $zip) | ForEach-Object {
+            $hash = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path $_ -Leaf)"
+          } | Set-Content "artifacts/release/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" `
+            "artifacts/release/win-x64/DiskPulse.App.exe" `
+            "artifacts/release/DiskPulse-win-x64.zip" `
+            "artifacts/release/SHA256SUMS.txt" `
+            "LICENSE" `
+            --title "DiskPulse ${{ github.ref_name }}" --generate-notes

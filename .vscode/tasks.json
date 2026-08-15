@@ -8,6 +8,27 @@
       "args": ["build", "${workspaceFolder}/DiskPulse.slnx", "--configuration", "${input:buildConfiguration}"],
       "problemMatcher": "$msCompile",
       "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "prepare DiskPulse debugger",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "${workspaceFolder}/DiskPulse.slnx", "--configuration", "Debug"],
+      "problemMatcher": "$msCompile",
+      "hide": true
+    },
+    {
+      "label": "publish DiskPulse (single-file win-x64)",
+      "type": "process",
+      "command": "dotnet",
+      "args": [
+        "publish", "${workspaceFolder}/DiskPulse.App/DiskPulse.App.csproj",
+        "--configuration", "Release", "--runtime", "win-x64", "--self-contained", "true",
+        "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true",
+        "-p:EnableCompressionInSingleFile=true", "-p:DebugType=None", "-p:DebugSymbols=false",
+        "--output", "${workspaceFolder}/artifacts/release/win-x64"
+      ],
+      "problemMatcher": "$msCompile"
     }
   ],
   "inputs": [

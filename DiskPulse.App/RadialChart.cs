@@ -17,7 +17,7 @@ public sealed class RadialChart : FrameworkElement
 
     public static readonly DependencyProperty RootProperty = DependencyProperty.Register(
         nameof(Root), typeof(ScanNode), typeof(RadialChart),
-        new FrameworkPropertyMetadata(null, (control, _) => ((RadialChart)control).InvalidateVisual()));
+        new FrameworkPropertyMetadata(null, (control, _) => ((RadialChart)control).OnRootChanged()));
 
     public ScanNode? Root { get => (ScanNode?)GetValue(RootProperty); set => SetValue(RootProperty, value); }
     public object SyncRoot { get; set; } = new();
@@ -42,6 +42,19 @@ public sealed class RadialChart : FrameworkElement
             StaysOpen = true,
             IsHitTestVisible = false
         };
+    }
+
+    private void OnRootChanged()
+    {
+        // Input can arrive before WPF schedules the next render. Discard geometry from the
+        // previous root immediately so it can never navigate to or open a stale path.
+        _segments = [];
+        _rootSlices = [];
+        _rootPieRadius = 0;
+        _hovered = null;
+        _hoveredRoot = null;
+        _hoverTip.IsOpen = false;
+        InvalidateVisual();
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -328,6 +341,45 @@ public sealed class RadialChart : FrameworkElement
             e.Handled = true;
             NodeInvoked?.Invoke(this, new ScanNodeEventArgs(node));
         }
+    }
+
+    protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseRightButtonDown(e);
+        var hit = HitTestSegment(e.GetPosition(this));
+        if (hit?.Node is not { IsDirectory: true } node || string.IsNullOrWhiteSpace(node.FullPath)) return;
+
+        e.Handled = true;
+        _hoverTip.IsOpen = false;
+        var openItem = new MenuItem
+        {
+            Header = "Open in File Explorer",
+            IsEnabled = System.IO.Directory.Exists(node.FullPath)
+        };
+        openItem.SetResourceReference(Control.ForegroundProperty, "TextBrush");
+        openItem.Click += (_, _) =>
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = node.FullPath,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not open the directory:\n{ex.Message}", "DiskPulse",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        };
+
+        var menu = new ContextMenu { PlacementTarget = this, Placement = PlacementMode.MousePoint };
+        menu.SetResourceReference(Control.BackgroundProperty, "SurfaceBrush");
+        menu.SetResourceReference(Control.ForegroundProperty, "TextBrush");
+        menu.SetResourceReference(Control.BorderBrushProperty, "BorderBrush");
+        menu.Items.Add(openItem);
+        menu.IsOpen = true;
     }
 
     private void ShowHoverTip(Segment segment)
