@@ -5,9 +5,18 @@
       "label": "build DiskPulse",
       "type": "process",
       "command": "dotnet",
-      "args": ["build", "${workspaceFolder}/DiskPulse.slnx", "--configuration", "Debug"],
+      "args": ["build", "${workspaceFolder}/DiskPulse.slnx", "--configuration", "${input:buildConfiguration}"],
       "problemMatcher": "$msCompile",
       "group": { "kind": "build", "isDefault": true }
+    }
+  ],
+  "inputs": [
+    {
+      "id": "buildConfiguration",
+      "type": "pickString",
+      "description": "Choose the DiskPulse build configuration",
+      "options": ["Debug", "Release"],
+      "default": "Debug"
     }
   ]
 }

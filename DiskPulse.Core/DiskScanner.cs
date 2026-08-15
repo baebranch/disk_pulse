@@ -10,6 +10,12 @@ public sealed class ScanNode
     public required string Name { get; init; }
     public required string FullPath { get; init; }
     public bool IsDirectory { get; init; }
+    public bool IsAggregateRoot { get; init; }
+    /// <summary>True for the explicit residual that reconciles a completed drive tree to physical used capacity.</summary>
+    public bool IsReconciliation { get; init; }
+    /// <summary>Physical capacity metadata for a scanned volume root; null for arbitrary folders.</summary>
+    public long? DriveTotalBytes { get; init; }
+    public long? DriveFreeBytes { get; init; }
     public bool IsInaccessible { get; set; }
     public long SizeBytes { get; set; }
     public long FileCount { get; set; }
@@ -23,6 +29,7 @@ public sealed class ScanSummary
     public long FilesVisited;
     public long DirectoriesVisited;
     public long InaccessibleEntries;
+    public bool BackupPrivilegeEnabled;
 }
 
 /// <summary>
@@ -47,7 +54,7 @@ public sealed class DiskScanner
     public static IReadOnlyList<DriveSnapshot> DiscoverDrives() => DriveInfo.GetDrives()
         .Select(d => new DriveSnapshot(d.Name, d.RootDirectory.FullName,
             Safe(() => d.DriveFormat, "Unknown"), Safe(() => d.TotalSize, 0L),
-            Safe(() => d.AvailableFreeSpace, 0L), d.IsReady)).ToList();
+            Safe(() => d.TotalFreeSpace, 0L), d.IsReady)).ToList();
 
     /// <summary>Starts scanning one or more roots. The returned tree is populated incrementally on
     /// background threads and can be read/navigated immediately; await <see cref="LiveScan.Completion"/>
@@ -56,14 +63,17 @@ public sealed class DiskScanner
     {
         var distinctPaths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (distinctPaths.Length == 0) throw new ArgumentException("At least one path is required.", nameof(paths));
-        var summary = new ScanSummary();
+        var summary = new ScanSummary
+        {
+            BackupPrivilegeEnabled = WindowsBackupEnumeration.TryEnableBackupPrivilege()
+        };
         var roots = distinctPaths.Select(path => CreateRoot(path, options, summary)).ToList();
 
         ScanNode resultRoot;
         if (roots.Count == 1) resultRoot = roots[0].Node;
         else
         {
-            resultRoot = new ScanNode { Name = "Selected drives", FullPath = string.Empty, IsDirectory = true };
+            resultRoot = new ScanNode { Name = "Selected drives", FullPath = string.Empty, IsDirectory = true, IsAggregateRoot = true };
             lock (SyncRoot)
             {
                 foreach (var root in roots)
@@ -78,7 +88,42 @@ public sealed class DiskScanner
         // Start workers only after every parent link is established. Otherwise a fast worker can
         // propagate early file sizes before its drive root is attached to the combined root.
         var tasks = roots.Select(root => Task.Run(() => root.Populate(token), token)).ToArray();
-        return new LiveScan(resultRoot, summary, Task.WhenAll(tasks));
+        return new LiveScan(resultRoot, summary, CompleteScanAsync());
+
+        async Task CompleteScanAsync()
+        {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+            ReconcileDriveUsage(roots.Select(root => root.Node));
+        }
+    }
+
+    private void ReconcileDriveUsage(IEnumerable<ScanNode> roots)
+    {
+        lock (SyncRoot)
+        {
+            foreach (var root in roots)
+            {
+                if (root.DriveTotalBytes is not { } total || root.DriveFreeBytes is not { } free) continue;
+                var used = Math.Clamp(total - free, 0, total);
+                var missing = used - root.SizeBytes;
+                if (missing <= 0 || root.Children.Any(child => child.IsReconciliation)) continue;
+
+                root.Children.Add(new ScanNode
+                {
+                    Name = "Unaccounted protected / volume data",
+                    FullPath = string.Empty,
+                    IsDirectory = false,
+                    IsReconciliation = true,
+                    SizeBytes = missing,
+                    Parent = root
+                });
+
+                // The residual is a byte-only accounting entry: it has no file or folder count,
+                // but keeps this root and any selected-drive aggregate in physical balance.
+                for (var current = root; current is not null; current = current.Parent)
+                    current.SizeBytes += missing;
+            }
+        }
     }
 
     private (ScanNode Node, Action<CancellationToken> Populate) CreateRoot(string path, ScanOptions options, ScanSummary summary)
@@ -97,8 +142,15 @@ public sealed class DiskScanner
         }
 
         var directory = new DirectoryInfo(fullPath);
-        var directoryRoot = new ScanNode { Name = directory.Name.Length == 0 ? directory.FullName : directory.Name,
-            FullPath = directory.FullName, IsDirectory = true };
+        var capacity = GetDriveCapacity(directory);
+        var directoryRoot = new ScanNode
+        {
+            Name = directory.Name.Length == 0 ? directory.FullName : directory.Name,
+            FullPath = directory.FullName,
+            IsDirectory = true,
+            DriveTotalBytes = capacity?.TotalBytes,
+            DriveFreeBytes = capacity?.FreeBytes
+        };
         Interlocked.Increment(ref summary.DirectoriesVisited);
         return (directoryRoot, token => PopulateDirectory(directoryRoot, directory, options, summary, token));
     }
@@ -106,40 +158,101 @@ public sealed class DiskScanner
     private void PopulateDirectory(ScanNode node, DirectoryInfo directory, ScanOptions options, ScanSummary summary, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        FileSystemInfo[] entries;
-        try { entries = directory.EnumerateFileSystemInfos().ToArray(); }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
-        { node.IsInaccessible = true; Interlocked.Increment(ref summary.InaccessibleEntries); return; }
 
-        foreach (var entry in entries)
+        if (summary.BackupPrivilegeEnabled)
         {
-            token.ThrowIfCancellationRequested();
-            try
+            var complete = WindowsBackupEnumeration.TryEnumerateDirectory(directory.FullName, out var backupEntries);
+            foreach (var entry in backupEntries)
             {
-                var attributes = entry.Attributes;
-                var isHidden = attributes.HasFlag(FileAttributes.Hidden) || attributes.HasFlag(FileAttributes.System);
-                if (isHidden && !options.IncludeHidden) continue;
+                token.ThrowIfCancellationRequested();
+                ProcessEntry(node, entry.Name, entry.FullPath, entry.Attributes,
+                    entry.AllocationSize, options, summary, token);
+            }
+            if (complete) return;
+            if (backupEntries.Count > 0)
+            {
+                MarkInaccessible(node, summary);
+                return;
+            }
+        }
 
-                if (entry is DirectoryInfo childDirectory)
+        // Non-elevated and non-Windows fallback. MoveNext is handled incrementally so a late
+        // enumeration error no longer discards entries that were already scanned in this folder.
+        IEnumerator<FileSystemInfo>? enumerator = null;
+        try
+        {
+            enumerator = directory.EnumerateFileSystemInfos().GetEnumerator();
+            while (true)
+            {
+                FileSystemInfo entry;
+                try
                 {
-                    if (attributes.HasFlag(FileAttributes.ReparsePoint)) continue; // Prevent cycles and duplicate junction data.
-                    var childNode = new ScanNode { Name = childDirectory.Name, FullPath = childDirectory.FullName, IsDirectory = true, Parent = node };
-                    lock (SyncRoot) node.Children.Add(childNode);
-                    Interlocked.Increment(ref summary.DirectoriesVisited);
-                    AddSize(node, 0, 0, 1);
-                    PopulateDirectory(childNode, childDirectory, options, summary, token);
+                    if (!enumerator.MoveNext()) break;
+                    entry = enumerator.Current;
                 }
-                else if (entry is FileInfo file)
+                catch (Exception ex) when (IsAccessException(ex))
                 {
-                    var childNode = ScanFile(file, node, summary);
-                    if (childNode.SizeBytes >= options.MinimumBytes) lock (SyncRoot) node.Children.Add(childNode);
-                    AddSize(node, childNode.SizeBytes, 1, 0);
+                    MarkInaccessible(node, summary);
+                    break;
+                }
+
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    ProcessEntry(node, entry.Name, entry.FullName, entry.Attributes,
+                        null, options, summary, token);
+                }
+                catch (Exception ex) when (IsAccessException(ex))
+                {
+                    Interlocked.Increment(ref summary.InaccessibleEntries);
                 }
             }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
-            { Interlocked.Increment(ref summary.InaccessibleEntries); }
+        }
+        catch (Exception ex) when (IsAccessException(ex))
+        {
+            MarkInaccessible(node, summary);
+        }
+        finally
+        {
+            enumerator?.Dispose();
         }
     }
+
+    private void ProcessEntry(ScanNode parent, string name, string fullPath, FileAttributes attributes,
+        long? knownAllocationSize, ScanOptions options, ScanSummary summary, CancellationToken token)
+    {
+        var isHidden = attributes.HasFlag(FileAttributes.Hidden) || attributes.HasFlag(FileAttributes.System);
+        if (isHidden && !options.IncludeHidden) return;
+
+        if (attributes.HasFlag(FileAttributes.Directory))
+        {
+            if (attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                WindowsBackupEnumeration.ShouldSkipReparseDirectory(fullPath)) return;
+
+            var child = new ScanNode { Name = name, FullPath = fullPath, IsDirectory = true, Parent = parent };
+            lock (SyncRoot) parent.Children.Add(child);
+            Interlocked.Increment(ref summary.DirectoriesVisited);
+            AddSize(parent, 0, 0, 1);
+            PopulateDirectory(child, new DirectoryInfo(fullPath), options, summary, token);
+            return;
+        }
+
+        var file = knownAllocationSize is { } allocationSize
+            ? new ScanNode { Name = name, FullPath = fullPath, IsDirectory = false, SizeBytes = allocationSize, Parent = parent }
+            : ScanFile(new FileInfo(fullPath), parent, summary);
+        if (knownAllocationSize is not null) Interlocked.Increment(ref summary.FilesVisited);
+        if (file.SizeBytes >= options.MinimumBytes) lock (SyncRoot) parent.Children.Add(file);
+        AddSize(parent, file.SizeBytes, 1, 0);
+    }
+
+    private void MarkInaccessible(ScanNode node, ScanSummary summary)
+    {
+        lock (SyncRoot) node.IsInaccessible = true;
+        Interlocked.Increment(ref summary.InaccessibleEntries);
+    }
+
+    private static bool IsAccessException(Exception exception) => exception is
+        UnauthorizedAccessException or IOException or System.Security.SecurityException;
 
     /// <summary>Applies a size/count delta to a node and every ancestor so totals stay live and
     /// accurate while children are still being discovered.</summary>
@@ -157,10 +270,24 @@ public sealed class DiskScanner
     private static ScanNode ScanFile(FileInfo file, ScanNode? parent, ScanSummary summary)
     {
         long size = 0;
-        try { size = GetAllocatedSize(file); }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException) { Interlocked.Increment(ref summary.InaccessibleEntries); }
+        var inaccessible = false;
+        try
+        {
+            if (!summary.BackupPrivilegeEnabled ||
+                !WindowsBackupEnumeration.TryGetAllocationSize(file.FullName, out size))
+                size = GetAllocatedSize(file);
+        }
+        catch (Exception ex) when (IsAccessException(ex))
+        {
+            inaccessible = true;
+            Interlocked.Increment(ref summary.InaccessibleEntries);
+        }
         Interlocked.Increment(ref summary.FilesVisited);
-        return new ScanNode { Name = file.Name, FullPath = file.FullName, IsDirectory = false, SizeBytes = size, Parent = parent };
+        return new ScanNode
+        {
+            Name = file.Name, FullPath = file.FullName, IsDirectory = false,
+            SizeBytes = size, Parent = parent, IsInaccessible = inaccessible
+        };
     }
 
     private static long GetAllocatedSize(FileInfo file)
@@ -173,6 +300,18 @@ public sealed class DiskScanner
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetCompressedFileSize(string fileName, out uint fileSizeHigh);
+
+    private static (long TotalBytes, long FreeBytes)? GetDriveCapacity(DirectoryInfo directory)
+    {
+        try
+        {
+            var drive = new DriveInfo(directory.FullName);
+            if (!drive.IsReady || !string.Equals(drive.RootDirectory.FullName, directory.FullName,
+                    StringComparison.OrdinalIgnoreCase)) return null;
+            return (drive.TotalSize, drive.TotalFreeSpace);
+        }
+        catch { return null; }
+    }
 
     private static T Safe<T>(Func<T> getter, T fallback) { try { return getter(); } catch { return fallback; } }
 }

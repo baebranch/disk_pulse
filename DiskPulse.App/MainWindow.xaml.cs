@@ -18,22 +18,34 @@ public partial class MainWindow : Window
     private readonly DiskScanner _scanner = new();
     private readonly List<DriveItem> _drives = [];
     private readonly DispatcherTimer _liveTimer;
+    private readonly System.Diagnostics.Stopwatch _scanStopwatch = new();
+    private readonly Dictionary<string, SavedScanRoot> _savedRoots = new(StringComparer.OrdinalIgnoreCase);
+    private string[] _lastSavedSelection = [];
     private CancellationTokenSource? _scanCancellation;
     private LiveScan? _liveScan;
+    private ScanNode? _displayRoot;
     private ScanNode? _current;
+    private DateTimeOffset? _displayScanTime;
+    private int _displayRootCount;
+    private bool _restoringSavedState;
     private HwndSource? _windowSource;
+    private readonly ElevatedScanRequest? _elevatedScanRequest;
     private bool _isDarkTheme;
 
     public MainWindow()
     {
+        _elevatedScanRequest = Elevation.ReadElevatedRequest(Environment.GetCommandLineArgs().Skip(1).ToArray());
         InitializeComponent();
         _drives = DiskScanner.DiscoverDrives().Where(d => d.IsReady).Select((d, i) => new DriveItem(d, i == 0)).ToList();
+        foreach (var drive in _drives) ObserveDrive(drive);
         DriveList.ItemsSource = _drives;
         SpaceChart.SyncRoot = _scanner.SyncRoot;
         SourceInitialized += OnSourceInitialized;
         SystemEvents.UserPreferenceChanged += SystemThemeChanged;
         Closed += OnWindowClosed;
+        Loaded += MainWindow_Loaded;
         ApplyTheme();
+        UpdateElevationButton();
 
         // Repaints the chart and the current directory list on a fixed cadence while a scan is
         // running, so the UI stays responsive instead of redrawing on every filesystem entry.
@@ -74,7 +86,132 @@ public partial class MainWindow : Window
     {
         var roots = _drives.Where(d => d.IsSelected).Select(d => d.RootPath).ToArray();
         if (roots.Length == 0) { StatusText.Text = "Select at least one ready drive."; return; }
+        if (!Elevation.IsElevated())
+        {
+            RequestElevatedRestart(roots);
+            return;
+        }
+
         await StartScanAsync(roots);
+    }
+
+    private void Elevate_Click(object sender, RoutedEventArgs e)
+    {
+        var roots = _drives.Where(d => d.IsSelected).Select(d => d.RootPath).ToArray();
+        if (roots.Length == 0) { StatusText.Text = "Select at least one location before restarting as administrator."; return; }
+        RequestElevatedRestart(roots);
+    }
+
+    private bool RequestElevatedRestart(IReadOnlyList<string> paths)
+    {
+        if (Elevation.IsElevated()) return false;
+
+        var answer = MessageBox.Show(
+            "DiskPulse needs administrator access to inspect data Windows normally protects. " +
+            "Restart now as administrator? Your checked locations and hidden/system-file setting will be preserved.",
+            "Administrator access required",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information);
+        if (answer != MessageBoxResult.Yes)
+        {
+            StatusText.Text = "Administrator restart was not requested. No scan was started.";
+            return false;
+        }
+
+        if (Elevation.TryRestartElevated(new ElevatedScanRequest(paths.ToArray(), HiddenCheck.IsChecked == true), out var cancelled, out var error))
+        {
+            _scanCancellation?.Cancel();
+            Application.Current.Shutdown();
+            return true;
+        }
+
+        StatusText.Text = cancelled
+            ? "Administrator access was cancelled. DiskPulse is still running normally."
+            : $"Could not restart as administrator: {error ?? "unknown error"}";
+        return false;
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        await LoadSavedScansAsync();
+
+        if (_elevatedScanRequest is not { } request) return;
+        HiddenCheck.IsChecked = request.IncludeHidden;
+        RestoreSelectedLocations(request.Paths);
+        StatusText.Text = "Administrator mode enabled. Starting protected scan…";
+        _ = Dispatcher.BeginInvoke(async () => await StartScanAsync(request.Paths), DispatcherPriority.ContextIdle);
+    }
+
+    private async Task LoadSavedScansAsync()
+    {
+        var savedState = await Task.Run(ScanCacheStore.Load);
+        _savedRoots.Clear();
+        foreach (var savedRoot in savedState.Roots)
+            _savedRoots[Path.GetFullPath(savedRoot.RootPath)] = savedRoot;
+        _lastSavedSelection = savedState.LastSelectedPaths;
+
+        if (_savedRoots.Count == 0) return;
+        _restoringSavedState = true;
+        try
+        {
+            var selectedPaths = _lastSavedSelection
+                .Select(Path.GetFullPath)
+                .Where(_savedRoots.ContainsKey)
+                .ToArray();
+            if (selectedPaths.Length > 0)
+            {
+                foreach (var drive in _drives) drive.IsSelected = false;
+                foreach (var path in selectedPaths)
+                {
+                    var drive = _drives.FirstOrDefault(item => string.Equals(item.RootPath, path, StringComparison.OrdinalIgnoreCase));
+                    if (drive is null && Directory.Exists(path)) drive = GetOrAddSessionFolder(path);
+                    if (drive is not null) drive.IsSelected = true;
+                }
+            }
+        }
+        finally
+        {
+            _restoringSavedState = false;
+        }
+
+        ApplyDriveFilter();
+        ShowSelectedSavedScan();
+    }
+
+    private void RestoreSelectedLocations(IReadOnlyList<string> paths)
+    {
+        _restoringSavedState = true;
+        try
+        {
+            foreach (var location in _drives) location.IsSelected = false;
+            foreach (var path in paths)
+            {
+                var fullPath = Path.GetFullPath(path);
+                var location = _drives.FirstOrDefault(d => string.Equals(d.RootPath, fullPath, StringComparison.OrdinalIgnoreCase))
+                    ?? GetOrAddSessionFolder(fullPath);
+                location.IsSelected = true;
+            }
+        }
+        finally
+        {
+            _restoringSavedState = false;
+        }
+        ApplyDriveFilter();
+    }
+
+    private void UpdateElevationButton()
+    {
+        if (Elevation.IsElevated())
+        {
+            ElevateButton.Content = "Administrator mode";
+            ElevateButton.IsEnabled = false;
+            ElevateButton.ToolTip = "DiskPulse is running with administrator access for protected folders.";
+            return;
+        }
+
+        ElevateButton.Content = "Run as administrator";
+        ElevateButton.IsEnabled = true;
+        ElevateButton.ToolTip = "Restart with administrator access for protected folders";
     }
 
     private async void RefreshCurrent_Click(object sender, RoutedEventArgs e)
@@ -95,7 +232,7 @@ public partial class MainWindow : Window
 
     private void ScanRoot_Click(object sender, RoutedEventArgs e)
     {
-        if (_liveScan?.Root is { } root) NavigateTo(root);
+        if (_displayRoot is { } root) NavigateTo(root);
     }
 
     private void SpaceChart_NodeInvoked(object? sender, ScanNodeEventArgs e) => NavigateTo(e.Node);
@@ -122,8 +259,13 @@ public partial class MainWindow : Window
         catch (Exception ex) { StatusText.Text = $"Could not start scan: {ex.Message}"; return; }
 
         _liveScan = live;
+        _displayRoot = live.Root;
+        _displayScanTime = null;
+        _displayRootCount = GetRoots(live.Root).Count;
+        BeginScanProgress();
         NavigateTo(live.Root);
-        StatusText.Text = $"Scanning {(paths.Count == 1 ? paths[0] : $"{paths.Count} locations")}…";
+        StatusText.Text = $"Scanning {(paths.Count == 1 ? paths[0] : $"{paths.Count} locations")}…" +
+            (live.Summary.BackupPrivilegeEnabled ? " Backup-mode access enabled." : string.Empty);
         _liveTimer.Start();
 
         try { await live.Completion; }
@@ -134,6 +276,7 @@ public partial class MainWindow : Window
             {
                 _liveTimer.Stop();
                 RenderLiveState();
+                CompleteScanProgress(live.Completion.Status == TaskStatus.RanToCompletion);
                 if (ReferenceEquals(_scanCancellation, cts)) _scanCancellation = null;
             }
             cts.Dispose();
@@ -145,20 +288,93 @@ public partial class MainWindow : Window
         else if (live.Completion.IsFaulted) StatusText.Text = $"Scan finished with errors: {live.Completion.Exception?.InnerException?.Message}";
         else
         {
+            await SaveCompletedScanAsync(live.Root, options, live.Summary);
             lock (_scanner.SyncRoot)
                 StatusText.Text = $"Scan complete — {live.Summary.FilesVisited:N0} files, {live.Summary.InaccessibleEntries:N0} inaccessible entries.";
         }
     }
 
+    private async Task SaveCompletedScanAsync(ScanNode root, ScanOptions options, ScanSummary summary)
+    {
+        var scannedAt = DateTimeOffset.Now;
+        List<SavedScanRoot> snapshots;
+        lock (_scanner.SyncRoot)
+        {
+            snapshots = GetRoots(root).Select(scanRoot => new SavedScanRoot(
+                scanRoot.FullPath, scannedAt, options.IncludeHidden, summary.FilesVisited,
+                summary.DirectoriesVisited, summary.InaccessibleEntries, ScanNodeSnapshot.Capture(scanRoot))).ToList();
+        }
+
+        foreach (var snapshot in snapshots) _savedRoots[Path.GetFullPath(snapshot.RootPath)] = snapshot;
+        _lastSavedSelection = snapshots.Select(snapshot => snapshot.RootPath).ToArray();
+        _displayScanTime = scannedAt;
+        _displayRootCount = snapshots.Count;
+        UpdateScanMetadata();
+
+        var state = new SavedScanState(1, _lastSavedSelection, _savedRoots.Values.ToList());
+        try { await Task.Run(() => ScanCacheStore.Save(state)); }
+        catch { /* The completed in-memory scan remains usable if the user profile is unavailable. */ }
+    }
+
+    private static IReadOnlyList<ScanNode> GetRoots(ScanNode root) => root.IsAggregateRoot ? root.Children : [root];
+
     /// <summary>Redraws the focused chart and refreshes its directory list while the scanner
     /// continues populating that portion of the tree.</summary>
     private void RenderLiveState()
     {
+        UpdateScanProgress();
         if (_current is null) return;
         SpaceChart.InvalidateVisual();
         lock (_scanner.SyncRoot) SummaryText.Text = BuildSummary(_current);
         RefreshItems();
     }
+
+    private void BeginScanProgress()
+    {
+        _scanStopwatch.Restart();
+        ScanProgressBar.Value = 0;
+        ScanProgressBar.Visibility = Visibility.Visible;
+        ScanTimerText.Visibility = Visibility.Visible;
+        UpdateScanProgress();
+    }
+
+    private void UpdateScanProgress()
+    {
+        if (ScanTimerText.Visibility != Visibility.Visible) return;
+
+        double? progress = null;
+        if (_liveScan is { } live)
+        {
+            lock (_scanner.SyncRoot)
+            {
+                var roots = live.Root.IsAggregateRoot ? live.Root.Children : [live.Root];
+                if (roots.Count > 0 && roots.All(root => root.DriveTotalBytes is > 0 && root.DriveFreeBytes is not null))
+                {
+                    var totalUsed = roots.Sum(root => (double)Math.Max(0L,
+                        root.DriveTotalBytes.GetValueOrDefault() - root.DriveFreeBytes.GetValueOrDefault()));
+                    var scanned = roots.Sum(root => (double)Math.Max(0L, root.SizeBytes));
+                    if (totalUsed > 0) progress = Math.Clamp(scanned / totalUsed * 100, 0, 99);
+                }
+            }
+        }
+
+        ScanProgressBar.IsIndeterminate = progress is null;
+        if (progress is { } value) ScanProgressBar.Value = value;
+        ScanTimerText.Text = progress is { } percentage
+            ? $"Elapsed {FormatElapsed(_scanStopwatch.Elapsed)} · {percentage:N0}%"
+            : $"Elapsed {FormatElapsed(_scanStopwatch.Elapsed)}";
+    }
+
+    private void CompleteScanProgress(bool completed)
+    {
+        _scanStopwatch.Stop();
+        ScanProgressBar.IsIndeterminate = false;
+        if (completed) ScanProgressBar.Value = 100;
+        ScanTimerText.Text = $"Elapsed {FormatElapsed(_scanStopwatch.Elapsed)}" + (completed ? " · complete" : string.Empty);
+    }
+
+    private static string FormatElapsed(TimeSpan elapsed) =>
+        $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
 
     private void NavigateTo(ScanNode node)
     {
@@ -170,8 +386,16 @@ public partial class MainWindow : Window
             SummaryText.Text = BuildSummary(node);
             UpButton.IsEnabled = node.Parent is not null;
         }
-        RootButton.IsEnabled = _liveScan is not null && !ReferenceEquals(node, _liveScan.Root);
+        RootButton.IsEnabled = _displayRoot is not null && !ReferenceEquals(node, _displayRoot);
+        UpdateScanMetadata();
         RefreshItems();
+    }
+
+    private void UpdateScanMetadata()
+    {
+        ScanMetadataText.Text = _displayScanTime is { } scannedAt
+            ? $"Last scan: {scannedAt.ToLocalTime():g}" + (_displayRootCount > 1 ? $" · {_displayRootCount} locations" : string.Empty)
+            : _displayRoot is not null ? "Scan in progress" : string.Empty;
     }
 
     private static string BuildSummary(ScanNode node) =>
@@ -192,7 +416,7 @@ public partial class MainWindow : Window
             {
                 Func<ScanNode, IComparable> key = sort.Item1 switch
                 {
-                    "Type" => node => node.IsInaccessible ? "Access denied" : node.IsDirectory ? "Folder" : "File",
+                    "Type" => node => node.IsReconciliation ? "Protected / system" : node.IsInaccessible ? "Access denied" : node.IsDirectory ? "Folder" : "File",
                     "Size" => node => node.SizeBytes,
                     "Items" => node => node.FileCount + node.DirectoryCount,
                     "Path" => node => node.FullPath,
@@ -281,19 +505,71 @@ public partial class MainWindow : Window
 
     private DriveItem AddSessionFolder(string folderPath)
     {
-        var fullPath = Path.GetFullPath(folderPath);
-        var item = _drives.FirstOrDefault(d => d.IsSessionFolder &&
-            string.Equals(d.RootPath, fullPath, StringComparison.OrdinalIgnoreCase));
-        if (item is null)
-        {
-            item = DriveItem.ForSessionFolder(fullPath);
-            _drives.Add(item);
-        }
+        var item = GetOrAddSessionFolder(folderPath);
 
         // Browse has always scanned only the chosen folder. Mirror that behavior in the sidebar.
         foreach (var location in _drives) location.IsSelected = ReferenceEquals(location, item);
         ApplyDriveFilter();
         return item;
+    }
+
+    private DriveItem GetOrAddSessionFolder(string folderPath)
+    {
+        var fullPath = Path.GetFullPath(folderPath);
+        var item = _drives.FirstOrDefault(d => d.IsSessionFolder &&
+            string.Equals(d.RootPath, fullPath, StringComparison.OrdinalIgnoreCase));
+        if (item is not null) return item;
+
+        item = DriveItem.ForSessionFolder(fullPath);
+        ObserveDrive(item);
+        _drives.Add(item);
+        return item;
+    }
+
+    private void ObserveDrive(DriveItem drive) => drive.PropertyChanged += Drive_PropertyChanged;
+
+    private void Drive_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(DriveItem.IsSelected) || _restoringSavedState || _scanCancellation is not null) return;
+        Dispatcher.BeginInvoke(ShowSelectedSavedScan, DispatcherPriority.Background);
+    }
+
+    private void ShowSelectedSavedScan()
+    {
+        if (_restoringSavedState || _scanCancellation is not null) return;
+        var selectedPaths = _drives.Where(drive => drive.IsSelected).Select(drive => drive.RootPath).ToArray();
+        var saved = selectedPaths
+            .Select(path => _savedRoots.TryGetValue(Path.GetFullPath(path), out var root) ? root : null)
+            .Where(root => root is not null)
+            .Cast<SavedScanRoot>()
+            .ToList();
+
+        if (saved.Count == 0)
+        {
+            _displayRoot = null;
+            _current = null;
+            _displayScanTime = null;
+            _displayRootCount = 0;
+            SpaceChart.Root = null;
+            CurrentPathText.Text = "No saved scan selected";
+            SummaryText.Text = string.Empty;
+            ScanMetadataText.Text = string.Empty;
+            RootButton.IsEnabled = false;
+            UpButton.IsEnabled = false;
+            ResultsList.ItemsSource = null;
+            SpaceChart.InvalidateVisual();
+            if (selectedPaths.Length > 0) StatusText.Text = "No saved scan for the selected location. Click Start scan to create one.";
+            return;
+        }
+
+        var roots = saved.Select(root => root.Root.Restore()).ToList();
+        _displayRoot = ScanCacheStore.CreateAggregate(roots);
+        _displayScanTime = saved.Max(root => root.ScannedAt);
+        _displayRootCount = roots.Count;
+        NavigateTo(_displayRoot);
+        StatusText.Text = saved.Count == selectedPaths.Length
+            ? "Loaded saved scan results."
+            : $"Loaded saved results for {saved.Count:N0} of {selectedPaths.Length:N0} selected locations.";
     }
 
     private void DriveList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -427,7 +703,7 @@ public partial class MainWindow : Window
     private sealed class NodeItem(ScanNode node)
     {
         public ScanNode Node => node; public string Name => node.Name; public string FullPath => node.FullPath;
-        public string Type => node.IsInaccessible ? "Access denied" : node.IsDirectory ? "Folder" : "File";
+        public string Type => node.IsReconciliation ? "Protected / system" : node.IsInaccessible ? "Access denied" : node.IsDirectory ? "Folder" : "File";
         public string SizeText => RadialChart.ByteText(node.SizeBytes); public string ItemsText => node.IsDirectory ? $"{node.FileCount + node.DirectoryCount:N0}" : "—";
     }
 }

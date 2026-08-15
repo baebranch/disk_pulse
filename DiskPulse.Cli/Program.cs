@@ -64,7 +64,7 @@ static long ParseBytes(string text)
 
 static object Export(ScanNode node, int depth, int top) => new
 {
-    node.Name, node.FullPath, node.IsDirectory, node.IsInaccessible, node.SizeBytes, node.FileCount, node.DirectoryCount,
+    node.Name, node.FullPath, node.IsDirectory, node.IsInaccessible, node.IsReconciliation, node.SizeBytes, node.FileCount, node.DirectoryCount,
     children = depth == 0 ? Array.Empty<object>() : node.Children.OrderByDescending(n => n.SizeBytes).Take(top).Select(n => Export(n, depth - 1, top))
 };
 

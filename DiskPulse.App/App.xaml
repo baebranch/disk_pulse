@@ -73,7 +73,7 @@
             <Setter Property="Background" Value="{DynamicResource InputBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
-            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="Height" Value="32"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBox">
@@ -241,6 +241,8 @@
                 </ControlTemplate></Setter.Value>
             </Setter>
         </Style>
+        <!-- GridView also creates a blank padding header to fill unused header-row space. -->
+        <Style TargetType="GridViewColumnHeader" BasedOn="{StaticResource ResultsColumnHeader}"/>
         <Style TargetType="StatusBar">
             <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>

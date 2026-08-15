@@ -14,6 +14,7 @@ public sealed class ScanNodeEventArgs(ScanNode node) : EventArgs
 
 public sealed class RadialChart : FrameworkElement
 {
+
     public static readonly DependencyProperty RootProperty = DependencyProperty.Register(
         nameof(Root), typeof(ScanNode), typeof(RadialChart),
         new FrameworkPropertyMetadata(null, (control, _) => ((RadialChart)control).InvalidateVisual()));
@@ -24,7 +25,10 @@ public sealed class RadialChart : FrameworkElement
 
     private const double MaximumRingThickness = 58;
     private IReadOnlyList<Segment> _segments = [];
+    private IReadOnlyList<RootSlice> _rootSlices = [];
+    private double _rootPieRadius;
     private Segment? _hovered;
+    private RootPieHit? _hoveredRoot;
     private readonly ToolTip _hoverTip;
     private readonly Brush[] _palette = [Brushes.SteelBlue, Brushes.MediumSeaGreen, Brushes.MediumOrchid,
         Brushes.Goldenrod, Brushes.IndianRed, Brushes.Teal, Brushes.CornflowerBlue];
@@ -51,18 +55,33 @@ public sealed class RadialChart : FrameworkElement
         var outer = size / 2;
         var inner = Math.Max(54, outer * .20);
         List<Segment> segments = [];
-        long rootSize, fileCount, directoryCount;
+        List<RootSlice> rootSlices = [];
 
         lock (SyncRoot)
         {
-            rootSize = root.SizeBytes; fileCount = root.FileCount; directoryCount = root.DirectoryCount;
-            var levels = Math.Clamp(MaxDepth(root) - 1, 1, 12);
+            var levels = Math.Clamp(MaxDepth(root) - (root.IsAggregateRoot ? 2 : 1), 1, 12);
             var ringThickness = Math.Min((outer - inner) / levels, MaximumRingThickness);
-            BuildSegments(root.Children, segments, inner, ringThickness,
-                0, Math.PI * 2, Math.Max(1, root.SizeBytes), 0, levels);
+
+            if (root.IsAggregateRoot)
+            {
+                BuildAggregateSegments(root.Children, segments, rootSlices, inner, ringThickness, levels);
+            }
+            else
+            {
+                var fullSweep = Math.PI * 2;
+                var usedSweep = DriveContentSweep(root, fullSweep);
+                rootSlices.Add(new RootSlice(root.Name, 0, fullSweep, usedSweep,
+                    DriveUsedBytes(root), root.DriveFreeBytes, 0));
+                // The unused capacity remains blank in the map rings. The capacity pie beneath
+                // makes that same free area explicit with a lighter root-colour slice.
+                BuildSegments(root.Children, segments, inner, ringThickness,
+                    0, usedSweep, Math.Max(1, root.SizeBytes), 0, levels);
+            }
         }
 
         _segments = segments;
+        _rootSlices = rootSlices;
+        _rootPieRadius = inner - 3;
         if (_hovered is not null && !segments.Any(s => SameSegment(s, _hovered)))
             _hovered = null;
 
@@ -70,12 +89,138 @@ public sealed class RadialChart : FrameworkElement
             DrawArc(dc, center, segment.InnerRadius, segment.OuterRadius, segment.Start, segment.Sweep,
                 ColorFor(segment.Depth, segment.ColorIndex), _hovered is not null && SameSegment(segment, _hovered));
 
-        var centerBrush = FindBrush("SurfaceAltBrush", SystemColors.ControlBrush);
-        var borderBrush = FindBrush("BorderBrush", SystemColors.ActiveBorderBrush);
-        dc.DrawEllipse(centerBrush, new Pen(borderBrush, 1), center, inner - 3, inner - 3);
-        DrawCentered(dc, ByteText(rootSize), center, 20, FontWeights.SemiBold, -8);
-        DrawCentered(dc, "TOTAL", center, 11, FontWeights.Normal, -29);
-        DrawCentered(dc, $"{fileCount:N0} files · {directoryCount:N0} folders", center, 11, FontWeights.Normal, 15);
+        DrawRootCapacityPie(dc, center, inner - 3, rootSlices);
+        if (root.IsAggregateRoot) DrawRootDividers(dc, center, outer, rootSlices);
+    }
+
+    private static void BuildAggregateSegments(IReadOnlyList<ScanNode> roots, List<Segment> result,
+        List<RootSlice> rootSlices, double inner, double width, int maxDepth)
+    {
+        if (roots.Count == 0 || width < 3) return;
+
+        var totalWeight = roots.Sum(root => (double)VisualWeight(root));
+        var cursor = 0d;
+        for (var index = 0; index < roots.Count; index++)
+        {
+            var root = roots[index];
+            var fullSweep = Math.PI * 2 * VisualWeight(root) / totalWeight;
+            var usedSweep = DriveContentSweep(root, fullSweep);
+            rootSlices.Add(new RootSlice(root.Name, cursor, fullSweep, usedSweep,
+                DriveUsedBytes(root), root.DriveFreeBytes, index));
+
+            if (root.IsDirectory && usedSweep > .02)
+                BuildSegments(root.Children, result, inner, width, cursor, usedSweep,
+                    Math.Max(1, root.SizeBytes), 0, maxDepth);
+
+            cursor += fullSweep;
+        }
+    }
+
+    private static long VisualWeight(ScanNode node) => Math.Max(1, node.DriveTotalBytes ?? node.SizeBytes);
+
+    private static double DriveContentSweep(ScanNode node, double fullSweep)
+    {
+        if (node.DriveTotalBytes is not { } total || node.DriveFreeBytes is not { } free || total <= 0)
+            return fullSweep;
+
+        var used = Math.Clamp(total - free, 0, total);
+        return fullSweep * used / total;
+    }
+
+    private static long DriveUsedBytes(ScanNode node)
+    {
+        if (node.DriveTotalBytes is not { } total || node.DriveFreeBytes is not { } free)
+            return node.SizeBytes;
+        return Math.Clamp(total - free, 0, total);
+    }
+
+    private void DrawRootCapacityPie(DrawingContext dc, Point center, double radius, IReadOnlyList<RootSlice> slices)
+    {
+        if (radius <= 0 || slices.Count == 0) return;
+        var border = new Pen(FindBrush("BorderBrush", SystemColors.ActiveBorderBrush), 1.2);
+
+        foreach (var slice in slices)
+        {
+            var usedSweep = Math.Clamp(slice.UsedSweep, 0, slice.Sweep);
+            if (usedSweep > .0001)
+                DrawPieSlice(dc, center, radius, slice.Start, usedSweep, RootUsedColor(slice.ColorIndex), border);
+
+            var freeSweep = slice.Sweep - usedSweep;
+            if (freeSweep > .0001)
+                DrawPieSlice(dc, center, radius, slice.Start + usedSweep, freeSweep, RootFreeColor(slice.ColorIndex), border);
+        }
+
+        if (slices.Count > 1) DrawRootLabels(dc, center, radius, slices);
+    }
+
+    private void DrawRootDividers(DrawingContext dc, Point center, double outerRadius, IReadOnlyList<RootSlice> slices)
+    {
+        var pen = new Pen(FindBrush("BorderBrush", SystemColors.ActiveBorderBrush), 1.7);
+        foreach (var slice in slices)
+        {
+            var angle = slice.Start - Math.PI / 2;
+            var end = new Point(center.X + outerRadius * Math.Cos(angle), center.Y + outerRadius * Math.Sin(angle));
+            dc.DrawLine(pen, center, end);
+        }
+    }
+
+    private void DrawRootLabels(DrawingContext dc, Point center, double radius, IReadOnlyList<RootSlice> slices)
+    {
+        foreach (var slice in slices)
+        {
+            var labelSweep = slice.UsedSweep > .12 ? slice.UsedSweep : slice.Sweep;
+            if (labelSweep * radius < 28) continue;
+
+            var labelStart = slice.UsedSweep > .12 ? slice.Start : slice.Start + slice.UsedSweep;
+            var angle = labelStart + labelSweep / 2 - Math.PI / 2;
+            var point = new Point(center.X + radius * .54 * Math.Cos(angle), center.Y + radius * .54 * Math.Sin(angle));
+            var maxWidth = Math.Max(24, Math.Min(radius * .95, labelSweep * radius * .7));
+            var text = new FormattedText(slice.Name, System.Globalization.CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI Semibold"), 9, Brushes.White,
+                VisualTreeHelper.GetDpi(this).PixelsPerDip)
+            {
+                MaxTextWidth = maxWidth,
+                Trimming = TextTrimming.CharacterEllipsis,
+                TextAlignment = TextAlignment.Center
+            };
+            dc.DrawText(text, new Point(point.X - maxWidth / 2, point.Y - text.Height / 2));
+        }
+    }
+
+    private Brush RootUsedColor(int index) => AdjustColor(((SolidColorBrush)_palette[index % _palette.Length]).Color, .56, Colors.Black);
+
+    private Brush RootFreeColor(int index) => AdjustColor(((SolidColorBrush)_palette[index % _palette.Length]).Color, .52, Colors.White);
+
+    private static Brush AdjustColor(Color source, double amount, Color target)
+    {
+        byte Mix(byte value, byte targetValue) => (byte)Math.Round(value + (targetValue - value) * amount);
+        var brush = new SolidColorBrush(Color.FromRgb(Mix(source.R, target.R), Mix(source.G, target.G), Mix(source.B, target.B)));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static void DrawPieSlice(DrawingContext dc, Point center, double radius, double start, double sweep, Brush fill, Pen border)
+    {
+        if (sweep >= Math.PI * 2 - .001)
+        {
+            dc.DrawEllipse(fill, border, center, radius, radius);
+            return;
+        }
+
+        var angle = start - Math.PI / 2;
+        Point PointAt(double value) => new(center.X + radius * Math.Cos(value), center.Y + radius * Math.Sin(value));
+        var geometry = new StreamGeometry();
+        using (var context = geometry.Open())
+        {
+            context.BeginFigure(center, true, true);
+            context.LineTo(PointAt(angle), true, true);
+            var end = angle + sweep;
+            context.ArcTo(PointAt(end), new Size(radius, radius), 0, sweep > Math.PI,
+                SweepDirection.Clockwise, true, true);
+            context.LineTo(center, true, true);
+        }
+        geometry.Freeze();
+        dc.DrawGeometry(fill, border, geometry);
     }
 
     private static void BuildSegments(IReadOnlyList<ScanNode> nodes, List<Segment> result, double inner,
@@ -83,59 +228,93 @@ public sealed class RadialChart : FrameworkElement
     {
         if (depth >= maxDepth || nodes.Count == 0 || width < 3) return;
         var sorted = nodes.OrderByDescending(node => node.SizeBytes).ToList();
-        var visible = sorted.Take(28).ToList();
         var cursor = start;
+        long otherSize = 0;
+        var colorIndex = 0;
 
-        for (var index = 0; index < visible.Count; index++)
+        // Bound the number of individually hit-testable slices, but never drop populated bytes
+        // from the map. Anything too small to draw cleanly is folded into Other items instead.
+        foreach (var node in sorted)
         {
-            var node = visible[index];
             var span = sweep * node.SizeBytes / Math.Max(1d, parentSize);
-            if (span > .004)
+            if (colorIndex >= 28 || span <= .004)
             {
-                result.Add(new Segment(node, node.Name, node.FullPath, node.IsDirectory, node.SizeBytes,
-                    node.SizeBytes / Math.Max(1d, parentSize), inner + depth * width,
-                    inner + (depth + 1) * width - 1, cursor, span, depth, index));
+                otherSize += node.SizeBytes;
+                continue;
             }
+
+            result.Add(new Segment(node, node.Name, node.FullPath, node.IsDirectory, node.SizeBytes,
+                node.SizeBytes / Math.Max(1d, parentSize), inner + depth * width,
+                inner + (depth + 1) * width - 1, cursor, span, depth, colorIndex));
             if (node.IsDirectory && span > .02)
                 BuildSegments(node.Children, result, inner, width, cursor, span, node.SizeBytes, depth + 1, maxDepth);
             cursor += span;
+            colorIndex++;
         }
 
-        var remainderSize = sorted.Skip(28).Sum(node => node.SizeBytes);
-        if (remainderSize <= 0) return;
-        var remainderSpan = sweep * remainderSize / Math.Max(1d, parentSize);
-        if (remainderSpan > .004)
-            result.Add(new Segment(null, "Other items", string.Empty, false, remainderSize,
-                remainderSize / Math.Max(1d, parentSize), inner + depth * width,
-                inner + (depth + 1) * width - 1, cursor, remainderSpan, depth, visible.Count));
+        if (otherSize <= 0) return;
+        var otherSpan = sweep * otherSize / Math.Max(1d, parentSize);
+        if (otherSpan > .004)
+            result.Add(new Segment(null, "Other items", string.Empty, false, otherSize,
+                otherSize / Math.Max(1d, parentSize), inner + depth * width,
+                inner + (depth + 1) * width - 1, cursor, otherSpan, depth, colorIndex));
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
         var position = e.GetPosition(this);
-        var hit = HitTestSegment(position);
+        var segmentHit = HitTestSegment(position);
 
-        if (_hovered is not null && hit is not null && SameSegment(_hovered, hit))
+        if (segmentHit is not null)
         {
-            if (!_hoverTip.IsOpen) ShowHoverTip(hit);
+            if (_hovered is not null && SameSegment(_hovered, segmentHit))
+            {
+                if (!_hoverTip.IsOpen) ShowHoverTip(segmentHit);
+                InvalidateVisual();
+                return;
+            }
+
+            _hovered = segmentHit;
+            _hoveredRoot = null;
+            Cursor = segmentHit.Node is { IsDirectory: true } ? Cursors.Hand : Cursors.Arrow;
+            ShowHoverTip(segmentHit);
             InvalidateVisual();
             return;
         }
-        if (_hovered is null && hit is null) return;
 
-        _hovered = hit;
-        Cursor = hit?.Node is { IsDirectory: true } ? Cursors.Hand : Cursors.Arrow;
-        if (hit is null) _hoverTip.IsOpen = false;
-        else ShowHoverTip(hit);
+        var rootHit = HitTestRootSlice(position);
+        if (rootHit is not null)
+        {
+            if (_hoveredRoot is not null && _hoveredRoot == rootHit)
+            {
+                if (!_hoverTip.IsOpen) ShowRootHoverTip(rootHit);
+                return;
+            }
+
+            _hovered = null;
+            _hoveredRoot = rootHit;
+            Cursor = Cursors.Arrow;
+            ShowRootHoverTip(rootHit);
+            InvalidateVisual();
+            return;
+        }
+
+        if (_hovered is null && _hoveredRoot is null) return;
+        _hovered = null;
+        _hoveredRoot = null;
+        Cursor = Cursors.Arrow;
+        _hoverTip.IsOpen = false;
         InvalidateVisual();
     }
 
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hovered is null) return;
-        _hovered = null; Cursor = Cursors.Arrow;
+        if (_hovered is null && _hoveredRoot is null) return;
+        _hovered = null;
+        _hoveredRoot = null;
+        Cursor = Cursors.Arrow;
         _hoverTip.IsOpen = false;
         InvalidateVisual();
     }
@@ -160,6 +339,16 @@ public sealed class RadialChart : FrameworkElement
         _hoverTip.IsOpen = true;
     }
 
+    private void ShowRootHoverTip(RootPieHit hit)
+    {
+        var slice = hit.Slice;
+        _hoverTip.Content = slice.FreeBytes is { } freeBytes
+            ? $"{slice.Name}\nUsed: {ByteText(slice.UsedBytes)}\nFree: {ByteText(freeBytes)}"
+            : $"{slice.Name}\nScanned: {ByteText(slice.UsedBytes)}";
+        if (_hoverTip.IsOpen) _hoverTip.IsOpen = false;
+        _hoverTip.IsOpen = true;
+    }
+
     private Segment? HitTestSegment(Point point)
     {
         var dx = point.X - ActualWidth / 2;
@@ -169,8 +358,27 @@ public sealed class RadialChart : FrameworkElement
         if (angle < 0) angle += Math.PI * 2;
 
         return _segments.FirstOrDefault(segment => radius >= segment.InnerRadius && radius <= segment.OuterRadius &&
-            (segment.Sweep >= Math.PI * 2 - .001 || angle >= segment.Start - .0001 && angle <= segment.Start + segment.Sweep + .0001));
+            ContainsAngle(segment.Start, segment.Sweep, angle));
     }
+
+    private RootPieHit? HitTestRootSlice(Point point)
+    {
+        var dx = point.X - ActualWidth / 2;
+        var dy = point.Y - ActualHeight / 2;
+        if (dx * dx + dy * dy > _rootPieRadius * _rootPieRadius) return null;
+
+        var angle = Math.Atan2(dy, dx) + Math.PI / 2;
+        if (angle < 0) angle += Math.PI * 2;
+        var slice = _rootSlices.FirstOrDefault(candidate => ContainsAngle(candidate.Start, candidate.Sweep, angle));
+        if (slice is null) return null;
+
+        var sliceAngle = angle - slice.Start;
+        if (sliceAngle < 0) sliceAngle += Math.PI * 2;
+        return new RootPieHit(slice, slice.FreeBytes is not null && sliceAngle > slice.UsedSweep);
+    }
+
+    private static bool ContainsAngle(double start, double sweep, double angle) =>
+        sweep >= Math.PI * 2 - .001 || angle >= start - .0001 && angle <= start + sweep + .0001;
 
     private void DrawHoverLabel(DrawingContext dc, string name, Point pointer)
     {
@@ -267,6 +475,10 @@ public sealed class RadialChart : FrameworkElement
         while (value >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
         return $"{value:N1} {units[unit]}";
     }
+
+    private sealed record RootSlice(string Name, double Start, double Sweep, double UsedSweep,
+        long UsedBytes, long? FreeBytes, int ColorIndex);
+    private sealed record RootPieHit(RootSlice Slice, bool IsFree);
 
     private sealed record Segment(ScanNode? Node, string Name, string FullPath, bool IsDirectory,
         long SizeBytes, double ParentFraction, double InnerRadius, double OuterRadius,

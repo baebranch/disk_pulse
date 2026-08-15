@@ -9,7 +9,7 @@
     <Window.Resources>
         <Style x:Key="ActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Margin" Value="0,0,8,0"/>
-            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Height" Value="32"/>
         </Style>
         <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -42,13 +42,24 @@
                 </StackPanel>
                 <StackPanel Orientation="Horizontal">
                     <Button Click="ScanSelected_Click" Style="{StaticResource PrimaryButton}" ToolTip="Scan every checked drive">▶  Start scan</Button>
+                    <Button x:Name="ElevateButton" Click="Elevate_Click" Style="{StaticResource ActionButton}" ToolTip="Restart with administrator access for protected folders">Run as administrator</Button>
                     <Button Click="Browse_Click" Style="{StaticResource ActionButton}" ToolTip="Choose any folder to scan">Browse…</Button>
                     <Button Click="Cancel_Click" Style="{StaticResource ActionButton}" ToolTip="Stop the running scan">Cancel</Button>
                 </StackPanel>
             </DockPanel>
         </Border>
         <StatusBar DockPanel.Dock="Bottom" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0">
-            <TextBlock x:Name="StatusText" Foreground="{DynamicResource MutedTextBrush}" Text="Choose one or more drives, then click Start scan."/>
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="ScanTimerText" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"
+                               Visibility="Collapsed" Margin="8,0,10,0"/>
+                    <ProgressBar x:Name="ScanProgressBar" Width="150" Height="8" Minimum="0" Maximum="100"
+                                 Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource SurfaceBrush}"
+                                 BorderBrush="{DynamicResource BorderBrush}" VerticalAlignment="Center" Visibility="Collapsed"
+                                 ToolTip="Scan progress" Margin="0,0,8,0"/>
+                </StackPanel>
+                <TextBlock x:Name="StatusText" Foreground="{DynamicResource MutedTextBrush}" Text="Choose one or more drives, then click Start scan."/>
+            </DockPanel>
         </StatusBar>
         <Grid Margin="12">
             <Grid.ColumnDefinitions><ColumnDefinition Width="250"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -56,7 +67,7 @@
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Text="SCAN LOCATIONS" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,8"/>
-                        <TextBox x:Name="DriveFilterBox" TextChanged="DriveFilterBox_TextChanged" ToolTip="Filter mounted drives" Margin="0,0,0,8"/>
+                        <TextBox x:Name="DriveFilterBox" Height="32" TextChanged="DriveFilterBox_TextChanged" ToolTip="Filter mounted drives" Margin="0,0,0,8"/>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                         <CheckBox x:Name="HiddenCheck" IsChecked="True" Content="Include hidden &amp; system files"/>
@@ -96,12 +107,14 @@
                                 <fluent:FluentIcon Icon="ArrowClockwise" IconSize="Size20" Foreground="{DynamicResource TextBrush}"/>
                             </Button>
                         </StackPanel>
-                        <TextBox Panel.ZIndex="1" x:Name="ResultFilterBox" HorizontalAlignment="Right" VerticalAlignment="Top" Width="220" Height="34" Margin="0,6,6,0"
+                        <TextBox Panel.ZIndex="1" x:Name="ResultFilterBox" HorizontalAlignment="Right" VerticalAlignment="Top" Width="220" Height="32" Margin="0,6,6,0"
                                  TextChanged="ResultFilterBox_TextChanged" ToolTip="Filter items in the current directory"/>
                         <StackPanel x:Name="ChartInfoPanel" Panel.ZIndex="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10" MaxWidth="460">
                             <TextBlock x:Name="CurrentPathText" Text="No scan selected" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                             <TextBlock x:Name="SummaryText" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0"/>
                         </StackPanel>
+                        <TextBlock x:Name="ScanMetadataText" Panel.ZIndex="1" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                   Margin="10" Foreground="{DynamicResource MutedTextBrush}" FontSize="11" TextAlignment="Right"/>
                     </Grid>
                 </Border>
                 <Border Grid.Row="1" Style="{StaticResource PanelBorder}">
