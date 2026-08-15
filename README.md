@@ -85,7 +85,7 @@ DiskPulse only analyzes storage; it does not delete or modify scanned files.
 
 ## Releases
 
-Pushing a version tag in `vMAJOR.MINOR.PATCH` format, such as `v1.0.0`, runs the GitHub release workflow. It validates and builds the full solution, then publishes these assets:
+Pushing a version tag in `vMAJOR.MINOR.PATCH` format, such as `v1.0.0`, runs the GitHub release workflow. It validates and builds the full solution, then publishes these assets. If a release was created manually first, run the workflow from the Actions tab with that existing tag; generated assets are replaced without deleting the release or its notes:
 
 - `DiskPulse.App.exe` — the standalone, self-contained `win-x64` desktop application
 - `DiskPulse-win-x64.zip` — the executable together with the MIT license
