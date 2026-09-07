@@ -2,4 +2,5 @@
   <Project Path="DiskPulse.App/DiskPulse.App.csproj" />
   <Project Path="DiskPulse.Cli/DiskPulse.Cli.csproj" />
   <Project Path="DiskPulse.Core/DiskPulse.Core.csproj" />
+  <Project Path="DiskPulse.Core.Tests/DiskPulse.Core.Tests.csproj" />
 </Solution>

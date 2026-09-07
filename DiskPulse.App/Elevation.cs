@@ -24,13 +24,16 @@ internal static class Elevation
         try
         {
             var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request)));
-            Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
+            var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
             {
                 UseShellExecute = true,
                 Verb = "runas",
                 Arguments = $"--elevated-scan {payload}"
             });
-            return true;
+            if (process is not null) return true;
+
+            error = "Windows did not start the administrator process.";
+            return false;
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {

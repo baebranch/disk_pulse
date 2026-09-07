@@ -62,7 +62,23 @@
             </DockPanel>
         </StatusBar>
         <Grid Margin="12">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="250"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Grid.Resources>
+                <Style x:Key="PanelSplitter" TargetType="GridSplitter">
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="Opacity" Value="0.65"/>
+                    <Setter Property="Focusable" Value="False"/>
+                    <Style.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource BorderBrush}"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Resources>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="ScanLocationsColumn" Width="250" MinWidth="200" MaxWidth="420"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="*" MinWidth="480"/>
+            </Grid.ColumnDefinitions>
             <Border Grid.Column="0" Style="{StaticResource PanelBorder}" Padding="12">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
@@ -91,9 +107,23 @@
                     </ListBox>
                 </DockPanel>
             </Border>
-            <Grid Grid.Column="2">
-                <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="220"/></Grid.RowDefinitions>
-                <Border Grid.Row="0" Style="{StaticResource PanelBorder}" Padding="4" Margin="0,0,0,10">
+            <GridSplitter Grid.Column="1" Style="{StaticResource PanelSplitter}"
+                          HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="True"
+                          DragCompleted="PanelSplitter_DragCompleted"
+                          ToolTip="Drag to resize the scan locations panel"/>
+            <Grid x:Name="WorkspaceGrid" Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="ChartRow" Height="*" MinHeight="220"/>
+                    <RowDefinition x:Name="PanelSplitterRow" Height="8"/>
+                    <RowDefinition x:Name="DirectoryPanelRow" Height="220" MinHeight="140"/>
+                </Grid.RowDefinitions>
+                <GridSplitter Grid.Row="1" Style="{StaticResource PanelSplitter}"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" ShowsPreview="True"
+                              DragCompleted="PanelSplitter_DragCompleted"
+                              ToolTip="Drag to resize the chart and directory panels"/>
+                <Border Grid.Row="0" Style="{StaticResource PanelBorder}" Padding="4">
                     <Grid>
                         <local:RadialChart x:Name="SpaceChart" NodeInvoked="SpaceChart_NodeInvoked"/>
                         <StackPanel Panel.ZIndex="1" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6">
@@ -117,7 +147,7 @@
                                    Margin="10" Foreground="{DynamicResource MutedTextBrush}" FontSize="11" TextAlignment="Right"/>
                     </Grid>
                 </Border>
-                <Border Grid.Row="1" Style="{StaticResource PanelBorder}">
+                <Border Grid.Row="2" Style="{StaticResource PanelBorder}">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" Text="CURRENT DIRECTORY  ·  Double-click a folder to navigate"
                                    FontWeight="SemiBold" FontSize="12" Margin="10,8,10,5"/>

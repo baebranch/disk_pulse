@@ -20,3 +20,5 @@ jobs:
         run: dotnet restore DiskPulse.slnx
       - name: Build
         run: dotnet build DiskPulse.slnx --configuration Release --no-restore
+      - name: Test
+        run: dotnet test DiskPulse.slnx --configuration Release --no-build

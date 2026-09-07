@@ -44,6 +44,7 @@ public partial class MainWindow : Window
         SystemEvents.UserPreferenceChanged += SystemThemeChanged;
         Closed += OnWindowClosed;
         Loaded += MainWindow_Loaded;
+        Dispatcher.BeginInvoke(RestorePanelSizes, DispatcherPriority.Loaded);
         ApplyTheme();
         UpdateElevationButton();
 
@@ -62,10 +63,29 @@ public partial class MainWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        SavePanelSizes();
         SystemEvents.UserPreferenceChanged -= SystemThemeChanged;
         _windowSource?.RemoveHook(WindowMessageHook);
         _windowSource = null;
     }
+
+    private void RestorePanelSizes()
+    {
+        var settings = UiSettingsStore.Load();
+        ScanLocationsColumn.Width = new GridLength(Math.Clamp(settings.ScanLocationsWidth,
+            ScanLocationsColumn.MinWidth, ScanLocationsColumn.MaxWidth));
+
+        var maximumDirectoryHeight = Math.Max(DirectoryPanelRow.MinHeight,
+            WorkspaceGrid.ActualHeight - ChartRow.MinHeight - PanelSplitterRow.ActualHeight);
+        DirectoryPanelRow.Height = new GridLength(Math.Clamp(settings.DirectoryPanelHeight,
+            DirectoryPanelRow.MinHeight, maximumDirectoryHeight));
+    }
+
+    private void PanelSplitter_DragCompleted(
+        object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) => SavePanelSizes();
+
+    private void SavePanelSizes() => UiSettingsStore.Save(new UiSettings(
+        1, ScanLocationsColumn.ActualWidth, DirectoryPanelRow.ActualHeight));
 
     private static readonly IntPtr Zero = IntPtr.Zero;
     private const int WmMouseHWheel = 0x020E;
@@ -86,11 +106,7 @@ public partial class MainWindow : Window
     {
         var roots = _drives.Where(d => d.IsSelected).Select(d => d.RootPath).ToArray();
         if (roots.Length == 0) { StatusText.Text = "Select at least one ready drive."; return; }
-        if (!Elevation.IsElevated())
-        {
-            RequestElevatedRestart(roots);
-            return;
-        }
+        if (!Elevation.IsElevated() && RequestElevatedRestart(roots)) return;
 
         await StartScanAsync(roots);
     }
@@ -107,9 +123,10 @@ public partial class MainWindow : Window
         if (Elevation.IsElevated()) return false;
 
         var answer = MessageBox.Show(
-            "DiskPulse needs administrator access to inspect data Windows normally protects. " +
+            "Administrator access lets DiskPulse inspect data Windows normally protects. " +
+            "Without it, DiskPulse can still scan, but some protected files and directories may not be discovered. " +
             "Restart now as administrator? Your checked locations and hidden/system-file setting will be preserved.",
-            "Administrator access required",
+            "Administrator access recommended",
             MessageBoxButton.YesNo,
             MessageBoxImage.Information);
         if (answer != MessageBoxResult.Yes)
@@ -216,9 +233,17 @@ public partial class MainWindow : Window
 
     private async void RefreshCurrent_Click(object sender, RoutedEventArgs e)
     {
-        var target = _current?.FullPath;
-        if (string.IsNullOrEmpty(target)) { StatusText.Text = "Navigate to a specific directory before refreshing."; return; }
-        await StartScanAsync([target]);
+        var target = _current;
+        if (target is null || string.IsNullOrEmpty(target.FullPath))
+        {
+            StatusText.Text = "Navigate to a specific directory before refreshing.";
+            return;
+        }
+
+        ScanNode? parent;
+        lock (_scanner.SyncRoot) parent = target.Parent;
+        if (parent is null) await StartScanAsync([target.FullPath]);
+        else await RefreshSubtreeAsync(target);
     }
 
     private void Back_Click(object sender, RoutedEventArgs e)
@@ -292,6 +317,101 @@ public partial class MainWindow : Window
             lock (_scanner.SyncRoot)
                 StatusText.Text = $"Scan complete — {live.Summary.FilesVisited:N0} files, {live.Summary.InaccessibleEntries:N0} inaccessible entries.";
         }
+    }
+
+    private async Task RefreshSubtreeAsync(ScanNode target)
+    {
+        var displayRoot = _displayRoot;
+        if (displayRoot is null) return;
+
+        _scanCancellation?.Cancel();
+        var cts = _scanCancellation = new CancellationTokenSource();
+        var options = new ScanOptions(HiddenCheck.IsChecked == true);
+
+        LiveScan live;
+        try { live = _scanner.StartScan([target.FullPath], options, cts.Token); }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(_scanCancellation, cts)) _scanCancellation = null;
+            cts.Dispose();
+            StatusText.Text = $"Could not refresh directory: {ex.Message}";
+            return;
+        }
+
+        _liveScan = live;
+        BeginScanProgress();
+        StatusText.Text = $"Refreshing {target.FullPath}…" +
+            (live.Summary.BackupPrivilegeEnabled ? " Backup-mode access enabled." : string.Empty);
+        _liveTimer.Start();
+
+        try { await live.Completion; }
+        catch (OperationCanceledException) { /* surfaced via status text below */ }
+        finally
+        {
+            if (ReferenceEquals(_liveScan, live))
+            {
+                _liveTimer.Stop();
+                RenderLiveState();
+                CompleteScanProgress(live.Completion.Status == TaskStatus.RanToCompletion);
+                if (ReferenceEquals(_scanCancellation, cts)) _scanCancellation = null;
+            }
+            cts.Dispose();
+        }
+
+        // Keep the existing connected tree unless this refresh completed successfully and still
+        // owns the UI. A cancelled or superseded refresh must not replace good cached results.
+        if (!ReferenceEquals(_liveScan, live)) return;
+        if (live.Completion.IsCanceled)
+        {
+            StatusText.Text = "Directory refresh cancelled. Existing results were kept.";
+            return;
+        }
+        if (live.Completion.IsFaulted)
+        {
+            StatusText.Text = $"Directory refresh failed; existing results were kept: {live.Completion.Exception?.InnerException?.Message}";
+            return;
+        }
+
+        string? currentPath = null;
+        lock (_scanner.SyncRoot)
+        {
+            if (IsDescendantOrSelf(_current, target)) currentPath = _current?.FullPath;
+        }
+
+        if (!_scanner.ReplaceSubtree(target, live.Root))
+        {
+            StatusText.Text = "Directory refresh finished, but the original scan changed before it could be updated.";
+            return;
+        }
+
+        ScanNode? destination;
+        lock (_scanner.SyncRoot)
+            destination = currentPath is null ? _current : FindNodeByPath(live.Root, currentPath) ?? live.Root;
+        if (destination is not null) NavigateTo(destination);
+
+        await SaveCompletedScanAsync(displayRoot, options, live.Summary);
+        lock (_scanner.SyncRoot)
+            StatusText.Text = $"Directory refreshed — {live.Summary.FilesVisited:N0} files, {live.Summary.InaccessibleEntries:N0} inaccessible entries.";
+    }
+
+    private static bool IsDescendantOrSelf(ScanNode? node, ScanNode ancestor)
+    {
+        for (var current = node; current is not null; current = current.Parent)
+            if (ReferenceEquals(current, ancestor)) return true;
+        return false;
+    }
+
+    private static ScanNode? FindNodeByPath(ScanNode root, string path)
+    {
+        var pending = new Stack<ScanNode>();
+        pending.Push(root);
+        while (pending.TryPop(out var node))
+        {
+            if (string.Equals(node.FullPath, path, StringComparison.OrdinalIgnoreCase)) return node;
+            foreach (var child in node.Children)
+                if (child.IsDirectory) pending.Push(child);
+        }
+        return null;
     }
 
     private async Task SaveCompletedScanAsync(ScanNode root, ScanOptions options, ScanSummary summary)

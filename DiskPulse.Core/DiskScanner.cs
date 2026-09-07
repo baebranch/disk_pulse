@@ -254,6 +254,40 @@ public sealed class DiskScanner
     private static bool IsAccessException(Exception exception) => exception is
         UnauthorizedAccessException or IOException or System.Security.SecurityException;
 
+    /// <summary>Replaces a completed directory subtree and applies its total deltas to every
+    /// ancestor. The replacement must still be detached so scan totals are not counted twice.</summary>
+    public bool ReplaceSubtree(ScanNode existing, ScanNode replacement)
+    {
+        lock (SyncRoot)
+        {
+            var parent = existing.Parent;
+            if (parent is null) return false;
+            if (replacement.Parent is not null)
+                throw new ArgumentException("The replacement subtree must be detached.", nameof(replacement));
+            if (!string.Equals(existing.FullPath, replacement.FullPath, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("The replacement subtree must represent the same path.", nameof(replacement));
+
+            var index = parent.Children.IndexOf(existing);
+            if (index < 0) return false;
+
+            var bytesDelta = replacement.SizeBytes - existing.SizeBytes;
+            var filesDelta = replacement.FileCount - existing.FileCount;
+            var directoriesDelta = replacement.DirectoryCount - existing.DirectoryCount;
+
+            replacement.Parent = parent;
+            parent.Children[index] = replacement;
+            existing.Parent = null;
+
+            for (var current = parent; current is not null; current = current.Parent)
+            {
+                current.SizeBytes += bytesDelta;
+                current.FileCount += filesDelta;
+                current.DirectoryCount += directoriesDelta;
+            }
+            return true;
+        }
+    }
+
     /// <summary>Applies a size/count delta to a node and every ancestor so totals stay live and
     /// accurate while children are still being discovered.</summary>
     private void AddSize(ScanNode? node, long bytes, long files, long directories)
