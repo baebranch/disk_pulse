@@ -1,44 +1,87 @@
 name: Release
 
+# Every push or merge to main publishes the version in Directory.Build.props, unless that
+# version's tag already exists (bump VersionPrefix to cut a new release). The tag is created
+# automatically after the build and tests pass. You can also run this manually, or push a
+# vMAJOR.MINOR.PATCH tag yourself.
 on:
   push:
+    branches: [main]
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to publish or repair
-        required: true
+        description: Optional tag to publish or repair (defaults to v<VersionPrefix> from Directory.Build.props)
+        required: false
         type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: windows-latest
-    env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.RELEASE_TAG }}
-          persist-credentials: false
+          fetch-depth: 0
+          # The token is needed to push the release tag after the build succeeds.
+          persist-credentials: true
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
 
-      - name: Validate version tag
+      - name: Resolve release tag
         id: version
         shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          $tag = "$env:RELEASE_TAG"
-          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
-            throw "Release tags must use vMAJOR.MINOR.PATCH (for example, v1.0.0)."
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
           }
+          elseif ($env:INPUT_TAG) {
+            $tag = $env:INPUT_TAG.Trim()
+          }
+          else {
+            $prefix = (Select-Xml -Path Directory.Build.props -XPath '//VersionPrefix').Node.InnerText.Trim()
+            $tag = "v$prefix"
+          }
+
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Release tags must use vMAJOR.MINOR.PATCH (for example, v1.1.0); got '$tag'."
+          }
+
+          git fetch --force --tags origin
+          $exists = [bool](git tag --list $tag)
+
+          # A push to main only releases a version that has not been released yet. Otherwise the
+          # run would republish the old tag's assets and ignore the new commits.
+          $skip = $exists -and "${{ github.event_name }}" -eq "push" -and "${{ github.ref_type }}" -eq "branch"
+          if ($skip) {
+            Write-Host "Tag $tag already exists, so this push does not publish a release. Bump VersionPrefix in Directory.Build.props to release."
+          }
+          elseif ($exists) {
+            # Publish or repair exactly what the existing tag points at.
+            git checkout --detach "refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw "Could not check out tag $tag." }
+          }
+          elseif ("${{ github.ref }}" -ne "refs/heads/main") {
+            throw "Tag $tag does not exist. New release tags are only created when this workflow runs on main."
+          }
+
+          Write-Host "Release tag: $tag (exists: $exists) at $(git rev-parse HEAD)"
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "value=$($tag.Substring(1))" >> $env:GITHUB_OUTPUT
+          "exists=$($exists.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "skip=$($skip.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
       - name: Restore and build solution
+        if: steps.version.outputs.skip != 'true'
         shell: pwsh
         run: |
           dotnet restore DiskPulse.slnx
@@ -46,10 +89,12 @@ jobs:
             -p:Version=${{ steps.version.outputs.value }}
 
       - name: Test solution
+        if: steps.version.outputs.skip != 'true'
         shell: pwsh
         run: dotnet test DiskPulse.slnx --configuration Release --no-build
 
       - name: Publish and package Windows release
+        if: steps.version.outputs.skip != 'true'
         shell: pwsh
         run: |
           dotnet publish DiskPulse.App/DiskPulse.App.csproj `
@@ -68,7 +113,20 @@ jobs:
             "$hash  $(Split-Path $_ -Leaf)"
           } | Set-Content "artifacts/release/SHA256SUMS.txt" -Encoding ascii
 
+      - name: Create release tag
+        if: steps.version.outputs.skip != 'true' && steps.version.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          # Only reached after the build and tests pass, so a failed run never leaves a tag behind.
+          $tag = "${{ steps.version.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a $tag -m "DiskPulse $tag"
+          git push origin "refs/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push tag $tag." }
+
       - name: Create or update GitHub release
+        if: steps.version.outputs.skip != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -88,7 +146,7 @@ jobs:
           }
           else {
             gh release create $tag @assets `
-              --title "DiskPulse $tag" --generate-notes
+              --title "DiskPulse $tag" --generate-notes --verify-tag
           }
 
           if ($LASTEXITCODE -ne 0) {

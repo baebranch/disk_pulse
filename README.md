@@ -118,7 +118,7 @@ Source files that are locked, unavailable, or change while being synchronized ar
 
 ## Releases
 
-Pushing a version tag in `vMAJOR.MINOR.PATCH` format, such as `v1.1.0`, runs the GitHub release workflow. It validates, builds, and tests the full solution before publishing these assets. If a release was created manually first, run the workflow from the Actions tab with that existing tag; generated assets are replaced without deleting the release or its notes:
+Every push or merge to `main` runs the **Release** workflow. It reads the version from `VersionPrefix` in `Directory.Build.props`; if that version's tag does not exist yet, it builds and tests the full solution, then creates the annotated `vMAJOR.MINOR.PATCH` tag (for example `v1.1.0`) and the GitHub Release. If the tag already exists, the push does nothing, so bump `VersionPrefix` to cut a new release. No tag is created if the build or tests fail. Running the workflow manually or pushing a version tag yourself also works, and an existing tag has its generated assets replaced without deleting the release or its notes. The published assets are:
 
 - `DiskPulse.App.exe` — the standalone, self-contained `win-x64` desktop application
 - `DiskPulse-win-x64.zip` — the executable together with the MIT license
