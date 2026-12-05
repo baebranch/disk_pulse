@@ -3,9 +3,14 @@ using System.Text.Json;
 
 namespace DiskPulse.App;
 
-internal sealed record UiSettings(int Version, double ScanLocationsWidth, double DirectoryPanelHeight)
+internal sealed record UiSettings(
+    int Version = 1,
+    double ScanLocationsWidth = 250,
+    double DirectoryPanelHeight = 220,
+    string LastMode = "Scanner",
+    string ThemeMode = "System")
 {
-    public static UiSettings Default { get; } = new(1, 250, 220);
+    public static UiSettings Default { get; } = new();
 }
 
 internal static class UiSettingsStore
@@ -30,7 +35,12 @@ internal static class UiSettingsStore
             return settings is { Version: CurrentVersion } &&
                    double.IsFinite(settings.ScanLocationsWidth) && settings.ScanLocationsWidth > 0 &&
                    double.IsFinite(settings.DirectoryPanelHeight) && settings.DirectoryPanelHeight > 0
-                ? settings : UiSettings.Default;
+                ? settings with
+                {
+                    LastMode = settings.LastMode == "Sync" ? "Sync" : "Scanner",
+                    ThemeMode = settings.ThemeMode is "Light" or "Dark" ? settings.ThemeMode : "System"
+                }
+                : UiSettings.Default;
         }
         catch { return UiSettings.Default; }
     }

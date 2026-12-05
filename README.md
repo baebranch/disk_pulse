@@ -1,6 +1,6 @@
 # DiskPulse
 
-DiskPulse is a native Windows disk-space analyzer built with WPF and .NET 10. It visualizes files and folders as an interactive radial map, supports multiple drives, and includes a JSON CLI for automation and LLM workflows.
+DiskPulse is a native Windows disk-space analyzer and versioned file mirror built with WPF and .NET 10. It visualizes files and folders as an interactive radial map, supports multiple drives, provides safe source-to-destination synchronization, and includes a JSON CLI for automation and LLM workflows.
 
 ![DiskPulse multi-drive radial map](docs/image.png)
 
@@ -14,6 +14,9 @@ DiskPulse is a native Windows disk-space analyzer built with WPF and .NET 10. It
 - Click segments to navigate; right-click directories to open them in File Explorer
 - Saved per-location scan snapshots restored at startup
 - Current-directory refresh, filtering, and sortable results
+- Versioned File Sync with preview or direct streaming sync, bounded activity events, and whole-sync progress
+- Recoverable History for replaced and destination-only content, configurable retention, and SHA-256 verification
+- Pause, resume, cancel, and fresh reconciliation after interruption; unavailable or changing source files are skipped safely and summarized
 - JSON CLI for drive discovery and scripted scans
 
 ## Requirements
@@ -76,23 +79,31 @@ Elevated scans enable Windows backup privilege and use backup-intent handles to 
 
 DiskPulse only analyzes storage; it does not delete or modify scanned files.
 
+## File Sync safety
+
+File Sync stages every copy beside its final destination and commits it only after the source remains stable and, when enabled, SHA-256 verification succeeds. Replaced and destination-only content is moved to managed History rather than deleted. Reparse points are not followed.
+
+Source files that are locked, unavailable, or change while being synchronized are skipped safely: the matching destination item is preserved, the sync continues, and the event panel summarizes any skipped files. Destination-write, History, structural, and verification failures stop the run because continuing could compromise the mirror. A restarted sync rechecks the filesystem, skips files already committed and still matching, and recopies only unmatched files from the beginning.
+
 ## Repository layout
 
-- `DiskPulse.App` — WPF desktop application
+- `DiskPulse.App` — WPF desktop application and File Sync UI
 - `DiskPulse.Core` — scanner, models, and saved-scan storage
+- `DiskPulse.Sync` — versioned mirror engine, History retention, and sync models
 - `DiskPulse.Cli` — JSON command-line interface
+- `DiskPulse.App.Tests`, `DiskPulse.Core.Tests`, and `DiskPulse.Sync.Tests` — regression test projects
 - `tools/IconGen` — reproducible application icon generator
 
 ## Releases
 
-Pushing a version tag in `vMAJOR.MINOR.PATCH` format, such as `v1.0.0`, runs the GitHub release workflow. It validates and builds the full solution, then publishes these assets. If a release was created manually first, run the workflow from the Actions tab with that existing tag; generated assets are replaced without deleting the release or its notes:
+Pushing a version tag in `vMAJOR.MINOR.PATCH` format, such as `v1.1.0`, runs the GitHub release workflow. It validates, builds, and tests the full solution before publishing these assets. If a release was created manually first, run the workflow from the Actions tab with that existing tag; generated assets are replaced without deleting the release or its notes:
 
 - `DiskPulse.App.exe` — the standalone, self-contained `win-x64` desktop application
 - `DiskPulse-win-x64.zip` — the executable together with the MIT license
 - `SHA256SUMS.txt` — SHA-256 checksums for the executable and ZIP
 - `LICENSE` — the MIT license notice
 
-The executable is unsigned; verify its checksum after downloading and expect Windows SmartScreen to potentially show a warning.
+The executable is unsigned; verify its checksum after downloading and expect Windows SmartScreen to potentially show a warning. Follow the [release checklist](docs/release-checklist.md) before tagging.
 
 ## License
 

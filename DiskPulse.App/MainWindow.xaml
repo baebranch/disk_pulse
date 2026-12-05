@@ -3,18 +3,101 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:DiskPulse.App"
         xmlns:fluent="clr-namespace:FluentIcons.Wpf;assembly=FluentIcons.Wpf"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="DiskPulse" Icon="Assets/app.ico" Width="1280" Height="820" MinWidth="900" MinHeight="620"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource AppBackgroundBrush}"
-        Foreground="{DynamicResource TextBrush}">
+        Foreground="{DynamicResource TextBrush}" StateChanged="Window_StateChanged">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="40" ResizeBorderThickness="6" GlassFrameThickness="0"
+                            CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
     <Window.Resources>
         <Style x:Key="ActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Margin" Value="0,0,8,0"/>
             <Setter Property="Height" Value="32"/>
         </Style>
+        <Style x:Key="CaptionModePicker" TargetType="ComboBox">
+            <Setter Property="Width" Value="150"/>
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="DropDownToggle" Focusable="False" ClickMode="Press"
+                                          Background="Transparent" BorderThickness="0"
+                                          IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="PickerChrome" Background="{TemplateBinding Background}">
+                                            <Grid>
+                                                <ContentPresenter Margin="10,0,28,0" VerticalAlignment="Center"
+                                                    Content="{Binding SelectionBoxItem, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                    TextElement.Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBlock Text="▾" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                           Margin="0,0,10,0" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PickerChrome" Property="Background" Value="{DynamicResource SurfaceAltBrush}"/></Trigger>
+                                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="PickerChrome" Property="Background" Value="{DynamicResource SelectionBrush}"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                                <Border MinWidth="{TemplateBinding ActualWidth}" Padding="2" Background="{DynamicResource SurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4">
+                                    <ScrollViewer MaxHeight="300"><StackPanel IsItemsHost="True"/></ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="DropDownToggle" Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CaptionButton" TargetType="Button">
+            <Setter Property="Width" Value="46"/>
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="Template">
+                <Setter.Value><ControlTemplate TargetType="Button">
+                    <Border Background="{TemplateBinding Background}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}"/></Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.7"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate></Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CloseCaptionButton" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#C42B1C"/>
+                    <Setter Property="Foreground" Value="White"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
-            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+            <Setter Property="Foreground" Value="White"/>
             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         </Style>
         <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
@@ -30,38 +113,97 @@
             <Setter Property="CornerRadius" Value="7"/>
         </Style>
     </Window.Resources>
-    <DockPanel>
-        <Border DockPanel.Dock="Top" Padding="10,8" Background="{DynamicResource SurfaceBrush}"
+    <DockPanel x:Name="RootLayout" AutomationProperties.AutomationId="WindowContent">
+        <Border DockPanel.Dock="Top" Height="40" Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Theme" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                    <ComboBox x:Name="ThemePicker" Width="100" SelectionChanged="ThemePicker_SelectionChanged" SelectedIndex="0">
-                        <ComboBoxItem Content="System"/><ComboBoxItem Content="Light"/><ComboBoxItem Content="Dark"/>
-                    </ComboBox>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="1"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="1"/>
+                    <ColumnDefinition Width="100"/>
+                    <ColumnDefinition Width="1"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0">
+                    <Image Source="Assets/app.ico" Width="18" Height="18" Margin="0,0,8,0"/>
+                    <TextBlock Text="DiskPulse" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal">
-                    <Button Click="ScanSelected_Click" Style="{StaticResource PrimaryButton}" ToolTip="Scan every checked drive">▶  Start scan</Button>
-                    <Button x:Name="ElevateButton" Click="Elevate_Click" Style="{StaticResource ActionButton}" ToolTip="Restart with administrator access for protected folders">Run as administrator</Button>
-                    <Button Click="Browse_Click" Style="{StaticResource ActionButton}" ToolTip="Choose any folder to scan">Browse…</Button>
-                    <Button Click="Cancel_Click" Style="{StaticResource ActionButton}" ToolTip="Stop the running scan">Cancel</Button>
-                </StackPanel>
-            </DockPanel>
-        </Border>
-        <StatusBar DockPanel.Dock="Bottom" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="ScanTimerText" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"
-                               Visibility="Collapsed" Margin="8,0,10,0"/>
-                    <ProgressBar x:Name="ScanProgressBar" Width="150" Height="8" Minimum="0" Maximum="100"
-                                 Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource SurfaceBrush}"
+                <Border Grid.Column="1" Background="{DynamicResource BorderBrush}"/>
+                <ComboBox x:Name="ModePicker" Grid.Column="2" Style="{StaticResource CaptionModePicker}"
+                          SelectionChanged="ModePicker_SelectionChanged"
+                          shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <ComboBoxItem Content="Disk Scanner"/>
+                    <ComboBoxItem Content="File Sync"/>
+                </ComboBox>
+                <Border Grid.Column="3" Background="{DynamicResource BorderBrush}"/>
+                <ComboBox x:Name="ThemePicker" Grid.Column="4" Width="100" Style="{StaticResource CaptionModePicker}"
+                          SelectionChanged="ThemePicker_SelectionChanged" SelectedIndex="0"
+                          shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <ComboBoxItem Content="System"/><ComboBoxItem Content="Light"/><ComboBoxItem Content="Dark"/>
+                </ComboBox>
+                <Border Grid.Column="5" Background="{DynamicResource BorderBrush}"/>
+                <Grid x:Name="ScannerCaptionStatus" Grid.Column="6" Margin="12,0,10,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="StatusText" Foreground="{DynamicResource MutedTextBrush}"
+                               Text="Choose one or more drives, then click Start scan." VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="ScanTimerText" Grid.Column="1" Foreground="{DynamicResource MutedTextBrush}"
+                               VerticalAlignment="Center" Visibility="Collapsed" Margin="10,0"/>
+                    <ProgressBar x:Name="ScanProgressBar" Grid.Column="2" Width="120" Height="6" Minimum="0" Maximum="100"
+                                 Foreground="Black" Background="{DynamicResource SurfaceBrush}"
                                  BorderBrush="{DynamicResource BorderBrush}" VerticalAlignment="Center" Visibility="Collapsed"
-                                 ToolTip="Scan progress" Margin="0,0,8,0"/>
-                </StackPanel>
-                <TextBlock x:Name="StatusText" Foreground="{DynamicResource MutedTextBrush}" Text="Choose one or more drives, then click Start scan."/>
-            </DockPanel>
-        </StatusBar>
-        <Grid Margin="12">
+                                 ToolTip="Scan progress"/>
+                </Grid>
+                <Grid x:Name="SyncCaptionStatus" Grid.Column="6" Margin="12,0,10,0" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="SyncCaptionStatusText" Text="No preview has been created."
+                               Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="SyncProgressLabel" Grid.Column="1" Text="Elapsed 00:00:00"
+                               Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"
+                               Visibility="Collapsed" Margin="10,0"/>
+                    <ProgressBar x:Name="SyncCaptionProgressBar" Grid.Column="2" Width="120" Height="6"
+                                 Minimum="0" Maximum="100" Foreground="Black"
+                                 Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                 VerticalAlignment="Center" Visibility="Collapsed" ToolTip="File sync progress"/>
+                </Grid>
+                <Button Grid.Column="7" Content="&#xE921;" Style="{StaticResource CaptionButton}"
+                        Click="Minimize_Click" ToolTip="Minimize"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <Button x:Name="MaximizeRestoreButton" Grid.Column="8" Content="&#xE922;" Style="{StaticResource CaptionButton}"
+                        AutomationProperties.AutomationId="MaximizeRestore" Click="MaximizeRestore_Click" ToolTip="Maximize"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <Button Grid.Column="9" Content="&#xE8BB;" Style="{StaticResource CloseCaptionButton}"
+                        AutomationProperties.AutomationId="CloseWindow" Click="CloseWindow_Click" ToolTip="Close"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+            </Grid>
+        </Border>
+        <Border x:Name="ScannerHeaderBar" DockPanel.Dock="Top" Height="51" Padding="10,8" Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel x:Name="ScannerCommands" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Click="ScanSelected_Click" Style="{StaticResource PrimaryButton}" ToolTip="Scan every checked drive">
+                    <TextBlock Text="▶  Start scan" Foreground="{DynamicResource OnAccentBrush}"/>
+                </Button>
+                <Button x:Name="ElevateButton" Click="Elevate_Click" Style="{StaticResource ActionButton}" ToolTip="Restart with administrator access for protected folders">Run as administrator</Button>
+                <Button Click="Browse_Click" Style="{StaticResource ActionButton}" ToolTip="Choose any folder to scan">Browse…</Button>
+                <Button Click="Cancel_Click" Style="{StaticResource ActionButton}" ToolTip="Stop the running scan">Cancel</Button>
+            </StackPanel>
+        </Border>
+        <Grid>
+            <Grid x:Name="ScannerFeatureGrid" Margin="12">
             <Grid.Resources>
                 <Style x:Key="PanelSplitter" TargetType="GridSplitter">
                     <Setter Property="Background" Value="Transparent"/>
@@ -76,13 +218,26 @@
             </Grid.Resources>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="ScanLocationsColumn" Width="250" MinWidth="200" MaxWidth="420"/>
-                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="12"/>
                 <ColumnDefinition Width="*" MinWidth="480"/>
             </Grid.ColumnDefinitions>
             <Border Grid.Column="0" Style="{StaticResource PanelBorder}" Padding="12">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
-                        <TextBlock Text="SCAN LOCATIONS" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,8"/>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Scan locations" FontWeight="SemiBold" FontSize="12"
+                                       VerticalAlignment="Center"/>
+                            <Button Grid.Column="1" Click="RefreshLocations_Click"
+                                    Style="{StaticResource IconButton}" Width="28" Height="28" Margin="4,0,0,0"
+                                    ToolTip="Refresh available scan locations">
+                                <fluent:FluentIcon Icon="ArrowClockwise" IconSize="Size16"
+                                                   Foreground="{DynamicResource TextBrush}"/>
+                            </Button>
+                        </Grid>
                         <TextBox x:Name="DriveFilterBox" Height="32" TextChanged="DriveFilterBox_TextChanged" ToolTip="Filter mounted drives" Margin="0,0,0,8"/>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
@@ -115,7 +270,7 @@
             <Grid x:Name="WorkspaceGrid" Grid.Column="2">
                 <Grid.RowDefinitions>
                     <RowDefinition x:Name="ChartRow" Height="*" MinHeight="220"/>
-                    <RowDefinition x:Name="PanelSplitterRow" Height="8"/>
+                    <RowDefinition x:Name="PanelSplitterRow" Height="12"/>
                     <RowDefinition x:Name="DirectoryPanelRow" Height="220" MinHeight="140"/>
                 </Grid.RowDefinitions>
                 <GridSplitter Grid.Row="1" Style="{StaticResource PanelSplitter}"
@@ -147,24 +302,49 @@
                                    Margin="10" Foreground="{DynamicResource MutedTextBrush}" FontSize="11" TextAlignment="Right"/>
                     </Grid>
                 </Border>
-                <Border Grid.Row="2" Style="{StaticResource PanelBorder}">
+                <Border Grid.Row="2" Style="{StaticResource PanelBorder}" Padding="1">
                     <DockPanel>
-                        <TextBlock DockPanel.Dock="Top" Text="CURRENT DIRECTORY  ·  Double-click a folder to navigate"
+                        <TextBlock DockPanel.Dock="Top" Text="Current directory  ·  Double-click a folder to navigate"
                                    FontWeight="SemiBold" FontSize="12" Margin="10,8,10,5"/>
-                        <ListView x:Name="ResultsList" MouseDoubleClick="ResultsList_MouseDoubleClick" PreviewMouseWheel="ResultsList_PreviewMouseWheel" BorderThickness="0">
+                        <ListView x:Name="ResultsList" MouseDoubleClick="ResultsList_MouseDoubleClick"
+                                  PreviewMouseWheel="ResultsList_PreviewMouseWheel" Loaded="ResultsList_Loaded"
+                                  SizeChanged="ResultsList_SizeChanged" BorderThickness="0" Background="Transparent"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+                                    <Setter Property="Padding" Value="0,4"/>
+                                </Style>
+                            </ListView.ItemContainerStyle>
                             <ListView.View>
                                 <GridView>
-                                    <GridViewColumn DisplayMemberBinding="{Binding Name}" Width="270"><GridViewColumn.Header><GridViewColumnHeader Content="Name" Tag="Name" Click="ResultsHeader_Click" ToolTip="Sort by name" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header></GridViewColumn>
-                                    <GridViewColumn DisplayMemberBinding="{Binding Type}" Width="105"><GridViewColumn.Header><GridViewColumnHeader Content="Type" Tag="Type" Click="ResultsHeader_Click" ToolTip="Sort by type" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header></GridViewColumn>
-                                    <GridViewColumn DisplayMemberBinding="{Binding SizeText}" Width="115"><GridViewColumn.Header><GridViewColumnHeader Content="Size" Tag="Size" Click="ResultsHeader_Click" ToolTip="Sort by size" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header></GridViewColumn>
-                                    <GridViewColumn DisplayMemberBinding="{Binding ItemsText}" Width="90"><GridViewColumn.Header><GridViewColumnHeader Content="Items" Tag="Items" Click="ResultsHeader_Click" ToolTip="Sort by item count" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header></GridViewColumn>
-                                    <GridViewColumn DisplayMemberBinding="{Binding FullPath}" Width="400"><GridViewColumn.Header><GridViewColumnHeader Content="Path" Tag="Path" Click="ResultsHeader_Click" ToolTip="Sort by path" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header></GridViewColumn>
+                                    <GridViewColumn x:Name="ResultsNameColumn" Width="270">
+                                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Name}" Margin="8,0" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                                        <GridViewColumn.Header><GridViewColumnHeader Content="Name" Tag="Name" Click="ResultsHeader_Click" ToolTip="Sort by name" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="ResultsTypeColumn" Width="105">
+                                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Type}" Margin="8,0" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                                        <GridViewColumn.Header><GridViewColumnHeader Content="Type" Tag="Type" Click="ResultsHeader_Click" ToolTip="Sort by type" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="ResultsSizeColumn" Width="115">
+                                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding SizeText}" Margin="8,0" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                                        <GridViewColumn.Header><GridViewColumnHeader Content="Size" Tag="Size" Click="ResultsHeader_Click" ToolTip="Sort by size" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="ResultsItemsColumn" Width="90">
+                                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding ItemsText}" Margin="8,0" TextTrimming="CharacterEllipsis"/></DataTemplate></GridViewColumn.CellTemplate>
+                                        <GridViewColumn.Header><GridViewColumnHeader Content="Items" Tag="Items" Click="ResultsHeader_Click" ToolTip="Sort by item count" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="ResultsPathColumn" Width="400">
+                                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding FullPath}" Margin="8,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}"/></DataTemplate></GridViewColumn.CellTemplate>
+                                        <GridViewColumn.Header><GridViewColumnHeader Content="Path" Tag="Path" Click="ResultsHeader_Click" ToolTip="Sort by path" Style="{StaticResource ResultsColumnHeader}"/></GridViewColumn.Header>
+                                    </GridViewColumn>
                                 </GridView>
                             </ListView.View>
                         </ListView>
                     </DockPanel>
                 </Border>
             </Grid>
+        </Grid>
+        <local:SyncView x:Name="SyncFeatureView" Visibility="Collapsed"/>
         </Grid>
     </DockPanel>
 </Window>

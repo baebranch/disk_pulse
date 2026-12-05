@@ -28,14 +28,21 @@ public partial class MainWindow : Window
     private DateTimeOffset? _displayScanTime;
     private int _displayRootCount;
     private bool _restoringSavedState;
+    private ScrollViewer? _resultsScrollViewer;
     private HwndSource? _windowSource;
     private readonly ElevatedScanRequest? _elevatedScanRequest;
+    private readonly DesktopNotificationService _notifications;
     private bool _isDarkTheme;
+    private bool _updatingModePicker;
+    private bool _updatingThemePicker = true;
 
     public MainWindow()
     {
         _elevatedScanRequest = Elevation.ReadElevatedRequest(Environment.GetCommandLineArgs().Skip(1).ToArray());
         InitializeComponent();
+        _notifications = new DesktopNotificationService(this);
+        SyncFeatureView.SyncCompleted += SyncFeatureView_SyncCompleted;
+        SyncFeatureView.SyncProgressChanged += SyncFeatureView_SyncProgressChanged;
         _drives = DiskScanner.DiscoverDrives().Where(d => d.IsReady).Select((d, i) => new DriveItem(d, i == 0)).ToList();
         foreach (var drive in _drives) ObserveDrive(drive);
         DriveList.ItemsSource = _drives;
@@ -45,8 +52,9 @@ public partial class MainWindow : Window
         Closed += OnWindowClosed;
         Loaded += MainWindow_Loaded;
         Dispatcher.BeginInvoke(RestorePanelSizes, DispatcherPriority.Loaded);
-        ApplyTheme();
+        RestoreTheme();
         UpdateElevationButton();
+        RestoreAppMode();
 
         // Repaints the chart and the current directory list on a fixed cadence while a scan is
         // running, so the UI stays responsive instead of redrawing on every filesystem entry.
@@ -56,21 +64,32 @@ public partial class MainWindow : Window
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
-        UpdateNativeTitleBar();
-        _windowSource = PresentationSource.FromVisual(this) as HwndSource;
+        var handle = new WindowInteropHelper(this).Handle;
+        _windowSource = HwndSource.FromHwnd(handle);
         _windowSource?.AddHook(WindowMessageHook);
+        UpdateNativeTitleBar();
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _scanCancellation?.Cancel();
+        SyncFeatureView.CancelOperation();
+        SyncFeatureView.SyncCompleted -= SyncFeatureView_SyncCompleted;
+        SyncFeatureView.SyncProgressChanged -= SyncFeatureView_SyncProgressChanged;
         SavePanelSizes();
+        _notifications.Dispose();
         SystemEvents.UserPreferenceChanged -= SystemThemeChanged;
+        if (_resultsScrollViewer is not null)
+            _resultsScrollViewer.ScrollChanged -= ResultsScrollViewer_ScrollChanged;
+        _resultsScrollViewer = null;
         _windowSource?.RemoveHook(WindowMessageHook);
         _windowSource = null;
     }
 
     private void RestorePanelSizes()
     {
+        if (ScannerFeatureGrid.Visibility != Visibility.Visible || WorkspaceGrid.ActualHeight <= 0) return;
+
         var settings = UiSettingsStore.Load();
         ScanLocationsColumn.Width = new GridLength(Math.Clamp(settings.ScanLocationsWidth,
             ScanLocationsColumn.MinWidth, ScanLocationsColumn.MaxWidth));
@@ -84,22 +103,38 @@ public partial class MainWindow : Window
     private void PanelSplitter_DragCompleted(
         object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) => SavePanelSizes();
 
-    private void SavePanelSizes() => UiSettingsStore.Save(new UiSettings(
-        1, ScanLocationsColumn.ActualWidth, DirectoryPanelRow.ActualHeight));
-
-    private static readonly IntPtr Zero = IntPtr.Zero;
-    private const int WmMouseHWheel = 0x020E;
-
-    private IntPtr WindowMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private void SavePanelSizes()
     {
-        if (message != WmMouseHWheel || !ResultsList.IsMouseOver) return Zero;
-        var scrollViewer = FindDescendant<ScrollViewer>(ResultsList);
-        if (scrollViewer is null || scrollViewer.ScrollableWidth <= 0) return Zero;
+        if (ScannerFeatureGrid.Visibility != Visibility.Visible) return;
 
-        var delta = unchecked((short)((wParam.ToInt64() >> 16) & 0xFFFF));
-        ScrollResultsHorizontally(scrollViewer, delta / 120d * 24);
-        handled = true;
-        return Zero;
+        var settings = UiSettingsStore.Load();
+        var scanLocationsWidth = ScanLocationsColumn.ActualWidth;
+        var directoryPanelHeight = DirectoryPanelRow.ActualHeight;
+        UiSettingsStore.Save(settings with
+        {
+            ScanLocationsWidth = double.IsFinite(scanLocationsWidth) && scanLocationsWidth > 0
+                ? scanLocationsWidth : settings.ScanLocationsWidth,
+            DirectoryPanelHeight = double.IsFinite(directoryPanelHeight) && directoryPanelHeight > 0
+                ? directoryPanelHeight : settings.DirectoryPanelHeight
+        });
+    }
+
+    private void SyncFeatureView_SyncCompleted(object? sender, SyncCompletedEventArgs e)
+    {
+        var message = $"{e.CompletedActions:N0} action(s) completed.";
+        if (e.WarningCount > 0)
+            message += $" {e.WarningCount:N0} sync warning(s) were reported.";
+        _notifications.Show("File sync complete", message);
+    }
+
+    private void SyncFeatureView_SyncProgressChanged(object? sender, SyncProgressChangedEventArgs e)
+    {
+        SyncCaptionStatusText.Text = e.Status;
+        SyncProgressLabel.Text = e.ProgressLabel;
+        SyncProgressLabel.Visibility = e.IsVisible ? Visibility.Visible : Visibility.Collapsed;
+        SyncCaptionProgressBar.Visibility = e.IsVisible ? Visibility.Visible : Visibility.Collapsed;
+        SyncCaptionProgressBar.IsIndeterminate = e.IsIndeterminate;
+        SyncCaptionProgressBar.Value = e.Value;
     }
 
     private async void ScanSelected_Click(object sender, RoutedEventArgs e)
@@ -314,8 +349,11 @@ public partial class MainWindow : Window
         else
         {
             await SaveCompletedScanAsync(live.Root, options, live.Summary);
+            var completionMessage = $"{live.Summary.FilesVisited:N0} files scanned; " +
+                                    $"{live.Summary.InaccessibleEntries:N0} inaccessible entries.";
             lock (_scanner.SyncRoot)
                 StatusText.Text = $"Scan complete — {live.Summary.FilesVisited:N0} files, {live.Summary.InaccessibleEntries:N0} inaccessible entries.";
+            _notifications.Show("Disk scan complete", completionMessage);
         }
     }
 
@@ -390,8 +428,11 @@ public partial class MainWindow : Window
         if (destination is not null) NavigateTo(destination);
 
         await SaveCompletedScanAsync(displayRoot, options, live.Summary);
+        var refreshMessage = $"{live.Summary.FilesVisited:N0} files scanned; " +
+                             $"{live.Summary.InaccessibleEntries:N0} inaccessible entries.";
         lock (_scanner.SyncRoot)
             StatusText.Text = $"Directory refreshed — {live.Summary.FilesVisited:N0} files, {live.Summary.InaccessibleEntries:N0} inaccessible entries.";
+        _notifications.Show("Directory scan complete", refreshMessage);
     }
 
     private static bool IsDescendantOrSelf(ScanNode? node, ScanNode ancestor)
@@ -579,27 +620,54 @@ public partial class MainWindow : Window
         if (ResultsList.SelectedItem is NodeItem { Node.IsDirectory: true } item) NavigateTo(item.Node);
     }
 
-    private void ResultsList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    private void ResultsList_Loaded(object sender, RoutedEventArgs e)
     {
         var scrollViewer = FindDescendant<ScrollViewer>(ResultsList);
-        if (scrollViewer is null) return;
-
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && scrollViewer.ScrollableWidth > 0)
+        if (!ReferenceEquals(_resultsScrollViewer, scrollViewer))
         {
-            ScrollResultsHorizontally(scrollViewer, -e.Delta / 120d * 24);
-            e.Handled = true;
-            return;
+            if (_resultsScrollViewer is not null)
+                _resultsScrollViewer.ScrollChanged -= ResultsScrollViewer_ScrollChanged;
+            _resultsScrollViewer = scrollViewer;
+            if (_resultsScrollViewer is not null)
+                _resultsScrollViewer.ScrollChanged += ResultsScrollViewer_ScrollChanged;
         }
-        if (scrollViewer.ScrollableHeight <= 0) return;
+        Dispatcher.BeginInvoke(FitResultsColumns, DispatcherPriority.Loaded);
+    }
+
+    private void ResultsList_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        Dispatcher.BeginInvoke(FitResultsColumns, DispatcherPriority.Loaded);
+
+    private void ResultsScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (Math.Abs(e.ViewportWidthChange) > double.Epsilon) FitResultsColumns();
+    }
+
+    private void FitResultsColumns()
+    {
+        var viewportWidth = _resultsScrollViewer?.ViewportWidth ?? ResultsList.ActualWidth;
+        if (!double.IsFinite(viewportWidth) || viewportWidth <= 2) return;
+
+        // Keep the sum just inside the viewport. This removes the horizontal extent entirely,
+        // so the GridView header and every row use exactly the same column geometry.
+        var available = Math.Floor(viewportWidth - 2);
+        ResultsNameColumn.Width = Math.Floor(available * 0.28);
+        ResultsTypeColumn.Width = Math.Floor(available * 0.14);
+        ResultsSizeColumn.Width = Math.Floor(available * 0.12);
+        ResultsItemsColumn.Width = Math.Floor(available * 0.11);
+        ResultsPathColumn.Width = Math.Max(0, available - ResultsNameColumn.Width -
+            ResultsTypeColumn.Width - ResultsSizeColumn.Width - ResultsItemsColumn.Width);
+    }
+
+    private void ResultsList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var scrollViewer = _resultsScrollViewer ?? FindDescendant<ScrollViewer>(ResultsList);
+        if (scrollViewer is null || scrollViewer.ScrollableHeight <= 0) return;
 
         // 24 pixels per detent is intentionally gentler than WPF's normal three-line wheel step.
         var offset = scrollViewer.VerticalOffset - e.Delta / 120d * 24;
         scrollViewer.ScrollToVerticalOffset(Math.Clamp(offset, 0, scrollViewer.ScrollableHeight));
         e.Handled = true;
     }
-
-    private static void ScrollResultsHorizontally(ScrollViewer scrollViewer, double amount) =>
-        scrollViewer.ScrollToHorizontalOffset(Math.Clamp(scrollViewer.HorizontalOffset + amount, 0, scrollViewer.ScrollableWidth));
 
     private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
     {
@@ -614,6 +682,60 @@ public partial class MainWindow : Window
 
     private void ResultFilterBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshItems();
     private void DriveFilterBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyDriveFilter();
+
+    private void RefreshLocations_Click(object sender, RoutedEventArgs e)
+    {
+        List<DriveSnapshot> discovered;
+        try
+        {
+            discovered = DiskScanner.DiscoverDrives().Where(drive => drive.IsReady).ToList();
+        }
+        catch (Exception ex)
+        {
+            if (_scanCancellation is null)
+                StatusText.Text = $"Could not refresh scan locations: {ex.Message}";
+            return;
+        }
+
+        var selectedPaths = _drives
+            .Where(location => location.IsSelected)
+            .Select(location => location.RootPath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sessionFolders = _drives
+            .Where(location => location.IsSessionFolder && Directory.Exists(location.RootPath))
+            .Select(location => location.RootPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        _restoringSavedState = true;
+        try
+        {
+            foreach (var location in _drives)
+                location.PropertyChanged -= Drive_PropertyChanged;
+            _drives.Clear();
+
+            foreach (var drive in discovered)
+            {
+                var item = new DriveItem(drive, selectedPaths.Contains(drive.RootPath));
+                ObserveDrive(item);
+                _drives.Add(item);
+            }
+
+            foreach (var folderPath in sessionFolders)
+            {
+                var item = GetOrAddSessionFolder(folderPath);
+                item.IsSelected = selectedPaths.Contains(folderPath);
+            }
+        }
+        finally
+        {
+            _restoringSavedState = false;
+        }
+
+        ApplyDriveFilter();
+        if (_scanCancellation is null)
+            StatusText.Text = $"Scan locations refreshed — {_drives.Count:N0} available.";
+    }
 
     private void ApplyDriveFilter()
     {
@@ -713,7 +835,109 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private void ThemePicker_SelectionChanged(object sender, SelectionChangedEventArgs e) => ApplyTheme();
+    private void ModePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingModePicker || ModePicker.SelectedIndex < 0) return;
+        SetAppMode(ModePicker.SelectedIndex == 1 ? "Sync" : "Scanner", persist: true);
+    }
+
+    private void RestoreAppMode()
+    {
+        var mode = _elevatedScanRequest is not null ? "Scanner" : UiSettingsStore.Load().LastMode;
+        SetAppMode(mode, persist: false);
+    }
+
+    private void SetAppMode(string mode, bool persist)
+    {
+        var showSync = mode == "Sync";
+        _updatingModePicker = true;
+        try
+        {
+            var selectedIndex = showSync ? 1 : 0;
+            if (ModePicker.SelectedIndex != selectedIndex) ModePicker.SelectedIndex = selectedIndex;
+        }
+        finally
+        {
+            _updatingModePicker = false;
+        }
+
+        ScannerFeatureGrid.Visibility = showSync ? Visibility.Collapsed : Visibility.Visible;
+        ScannerHeaderBar.Visibility = showSync ? Visibility.Collapsed : Visibility.Visible;
+        ScannerCaptionStatus.Visibility = showSync ? Visibility.Collapsed : Visibility.Visible;
+        SyncCaptionStatus.Visibility = showSync ? Visibility.Visible : Visibility.Collapsed;
+        SyncFeatureView.Visibility = showSync ? Visibility.Visible : Visibility.Collapsed;
+        Title = showSync ? "DiskPulse — File Sync" : "DiskPulse — Disk Scanner";
+
+        if (!showSync)
+            Dispatcher.BeginInvoke(RestorePanelSizes, DispatcherPriority.Loaded);
+
+        if (persist)
+        {
+            var settings = UiSettingsStore.Load();
+            UiSettingsStore.Save(settings with { LastMode = showSync ? "Sync" : "Scanner" });
+        }
+    }
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void MaximizeRestore_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void CloseWindow_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        if (MaximizeRestoreButton is null) return;
+        var maximized = WindowState == WindowState.Maximized;
+        if (maximized)
+        {
+            var resizeFrame = SystemParameters.WindowResizeBorderThickness;
+            var paddedBorder = SystemParameters.WindowNonClientFrameThickness.Left;
+            RootLayout.Margin = new Thickness(
+                resizeFrame.Left + paddedBorder,
+                resizeFrame.Top + paddedBorder,
+                resizeFrame.Right + paddedBorder,
+                resizeFrame.Bottom + paddedBorder);
+        }
+        else
+        {
+            RootLayout.Margin = new Thickness(0);
+        }
+        MaximizeRestoreButton.Content = maximized ? "\uE923" : "\uE922";
+        MaximizeRestoreButton.ToolTip = maximized ? "Restore" : "Maximize";
+    }
+
+    private void RestoreTheme()
+    {
+        var themeMode = UiSettingsStore.Load().ThemeMode;
+        _updatingThemePicker = true;
+        try
+        {
+            ThemePicker.SelectedIndex = themeMode switch
+            {
+                "Light" => 1,
+                "Dark" => 2,
+                _ => 0
+            };
+        }
+        finally
+        {
+            _updatingThemePicker = false;
+        }
+
+        ApplyTheme();
+    }
+
+    private void ThemePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingThemePicker || ThemePicker?.SelectedItem is not ComboBoxItem item) return;
+
+        ApplyTheme();
+        var selected = item.Content?.ToString();
+        var themeMode = selected is "Light" or "Dark" ? selected : "System";
+        var settings = UiSettingsStore.Load();
+        UiSettingsStore.Save(settings with { ThemeMode = themeMode });
+    }
 
     private void ApplyTheme()
     {
@@ -726,6 +950,7 @@ public partial class MainWindow : Window
         else
             SetThemeBrushes("#F3F6F9", "#FFFFFF", "#E9EFF5", "#17212B", "#526273", "#C3CED9", "#FFFFFF", "#D8EAF9", "#0F6CBD", "#FFFFFF");
 
+        Application.Current.Resources["IsDarkTheme"] = _isDarkTheme;
         UpdateNativeTitleBar();
         SpaceChart?.InvalidateVisual();
     }
@@ -767,6 +992,28 @@ public partial class MainWindow : Window
         resources[SystemColors.GrayTextBrushKey] = Make(mutedText);
     }
 
+    private const int WmGetMinMaxInfo = 0x0024;
+    private const uint MonitorDefaultToNearest = 0x00000002;
+
+    private IntPtr WindowMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message != WmGetMinMaxInfo || lParam == IntPtr.Zero) return IntPtr.Zero;
+
+        var monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        if (monitor == IntPtr.Zero) return IntPtr.Zero;
+        var monitorInfo = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(monitor, ref monitorInfo)) return IntPtr.Zero;
+
+        var bounds = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+        bounds.MaxPosition.X = monitorInfo.WorkArea.Left - monitorInfo.MonitorArea.Left;
+        bounds.MaxPosition.Y = monitorInfo.WorkArea.Top - monitorInfo.MonitorArea.Top;
+        bounds.MaxSize.X = monitorInfo.WorkArea.Right - monitorInfo.WorkArea.Left;
+        bounds.MaxSize.Y = monitorInfo.WorkArea.Bottom - monitorInfo.WorkArea.Top;
+        Marshal.StructureToPtr(bounds, lParam, false);
+        handled = true;
+        return IntPtr.Zero;
+    }
+
     private void UpdateNativeTitleBar()
     {
         var handle = new WindowInteropHelper(this).Handle;
@@ -775,6 +1022,38 @@ public partial class MainWindow : Window
         if (DwmSetWindowAttribute(handle, 20, ref enabled, sizeof(int)) != 0)
             DwmSetWindowAttribute(handle, 19, ref enabled, sizeof(int));
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public NativePoint Reserved;
+        public NativePoint MaxSize;
+        public NativePoint MaxPosition;
+        public NativePoint MinTrackSize;
+        public NativePoint MaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public NativeRect MonitorArea;
+        public NativeRect WorkArea;
+        public uint Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo monitorInfo);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int valueSize);

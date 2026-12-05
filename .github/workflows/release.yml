@@ -45,6 +45,10 @@ jobs:
           dotnet build DiskPulse.slnx --configuration Release --no-restore `
             -p:Version=${{ steps.version.outputs.value }}
 
+      - name: Test solution
+        shell: pwsh
+        run: dotnet test DiskPulse.slnx --configuration Release --no-build
+
       - name: Publish and package Windows release
         shell: pwsh
         run: |

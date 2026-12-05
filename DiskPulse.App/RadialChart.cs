@@ -29,9 +29,20 @@ public sealed class RadialChart : FrameworkElement
     private double _rootPieRadius;
     private Segment? _hovered;
     private RootPieHit? _hoveredRoot;
+    private bool _useDarkPalette;
     private readonly ToolTip _hoverTip;
-    private readonly Brush[] _palette = [Brushes.SteelBlue, Brushes.MediumSeaGreen, Brushes.MediumOrchid,
-        Brushes.Goldenrod, Brushes.IndianRed, Brushes.Teal, Brushes.CornflowerBlue];
+    private static readonly Color[] LightPalette =
+    [
+        Color.FromRgb(91, 155, 213), Color.FromRgb(112, 173, 138), Color.FromRgb(166, 123, 197),
+        Color.FromRgb(224, 168, 75), Color.FromRgb(217, 122, 122), Color.FromRgb(79, 169, 165),
+        Color.FromRgb(127, 167, 227)
+    ];
+    private static readonly Color[] DarkPalette =
+    [
+        Color.FromRgb(70, 130, 180), Color.FromRgb(60, 179, 113), Color.FromRgb(186, 85, 211),
+        Color.FromRgb(218, 165, 32), Color.FromRgb(205, 92, 92), Color.FromRgb(0, 128, 128),
+        Color.FromRgb(100, 149, 237)
+    ];
 
     public RadialChart()
     {
@@ -60,6 +71,7 @@ public sealed class RadialChart : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
+        _useDarkPalette = TryFindResource("IsDarkTheme") is true;
         var root = Root;
         var size = Math.Min(ActualWidth, ActualHeight) - 28;
         if (root is null || size <= 0) { DrawMessage(dc, "Scan a drive to map its storage"); return; }
@@ -188,8 +200,12 @@ public sealed class RadialChart : FrameworkElement
             var angle = labelStart + labelSweep / 2 - Math.PI / 2;
             var point = new Point(center.X + radius * .54 * Math.Cos(angle), center.Y + radius * .54 * Math.Sin(angle));
             var maxWidth = Math.Max(24, Math.Min(radius * .95, labelSweep * radius * .7));
+            var labelFill = slice.UsedSweep > .12
+                ? RootUsedColor(slice.ColorIndex)
+                : RootFreeColor(slice.ColorIndex);
+            var labelForeground = ContrastingTextColor(labelFill);
             var text = new FormattedText(slice.Name, System.Globalization.CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight, new Typeface("Segoe UI Semibold"), 9, Brushes.White,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI Semibold"), 9, labelForeground,
                 VisualTreeHelper.GetDpi(this).PixelsPerDip)
             {
                 MaxTextWidth = maxWidth,
@@ -200,9 +216,26 @@ public sealed class RadialChart : FrameworkElement
         }
     }
 
-    private Brush RootUsedColor(int index) => AdjustColor(((SolidColorBrush)_palette[index % _palette.Length]).Color, .56, Colors.Black);
+    private Brush RootUsedColor(int index) => AdjustColor(
+        PaletteColor(index), _useDarkPalette ? .10 : .06, Colors.Black);
 
-    private Brush RootFreeColor(int index) => AdjustColor(((SolidColorBrush)_palette[index % _palette.Length]).Color, .52, Colors.White);
+    private Brush RootFreeColor(int index) => AdjustColor(
+        PaletteColor(index), _useDarkPalette ? .58 : .64,
+        _useDarkPalette ? Colors.Black : Colors.White);
+
+    private Color PaletteColor(int index)
+    {
+        var palette = _useDarkPalette ? DarkPalette : LightPalette;
+        return palette[index % palette.Length];
+    }
+
+    private static Brush ContrastingTextColor(Brush fill)
+    {
+        if (fill is not SolidColorBrush solid) return Brushes.White;
+        var color = solid.Color;
+        var brightness = color.R * .299 + color.G * .587 + color.B * .114;
+        return brightness >= 155 ? Brushes.Black : Brushes.White;
+    }
 
     private static Brush AdjustColor(Color source, double amount, Color target)
     {
@@ -466,11 +499,12 @@ public sealed class RadialChart : FrameworkElement
 
     private Brush ColorFor(int depth, int index)
     {
-        var color = ((SolidColorBrush)_palette[index % _palette.Length]).Color;
-        var factor = 1 - Math.Min(.52, depth * .10);
-        var brush = new SolidColorBrush(Color.FromRgb((byte)(color.R * factor),
-            (byte)(color.G * factor), (byte)(color.B * factor)));
-        brush.Freeze(); return brush;
+        var color = PaletteColor(index);
+        if (_useDarkPalette)
+            return AdjustColor(color, Math.Min(.14, depth * .018), Colors.White);
+
+        var lightening = Math.Min(.38, .14 + depth * .035);
+        return AdjustColor(color, lightening, Colors.White);
     }
 
     private void DrawArc(DrawingContext dc, Point center, double inner, double outer, double start,
@@ -501,8 +535,8 @@ public sealed class RadialChart : FrameworkElement
         }
         geometry.Freeze();
         var pen = highlighted
-            ? new Pen(FindBrush("AccentBrush", Brushes.DodgerBlue), 2.5)
-            : new Pen(FindBrush("AppBackgroundBrush", SystemColors.WindowBrush), .65);
+            ? new Pen(FindBrush("AccentBrush", SystemColors.HighlightBrush), 2.5)
+            : new Pen(FindBrush("SurfaceBrush", SystemColors.WindowBrush), .65);
         dc.DrawGeometry(fill, pen, geometry);
     }
 
