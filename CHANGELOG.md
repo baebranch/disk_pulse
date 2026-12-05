@@ -4,21 +4,24 @@ All notable changes to DiskPulse are documented here. Versions follow [Semantic 
 
 ## [Unreleased]
 
-### Planned for 1.1.0
+## [1.1.0] - 2026-12-05
 
-#### Added
+### Added
 - File Sync mode for streaming, versioned source-to-destination mirrors.
 - Change previews, SHA-256 copy verification, destination free-space checks, configurable retention, and recoverable History runs.
 - Cooperative pause, resume, cancellation, bounded concurrent file workers, whole-sync progress, and a bounded newest-first event panel.
 - Safe handling for reparse points, inaccessible paths, locked or changing source files, and interrupted-run retry through fresh reconciliation.
+- Built-in MCP server (off by default, loopback-only, token-protected) with read-only tools to start scans, find what uses space, and search scanned files; `diskpulse mcp` serves the same tools over stdio.
+- Settings and Help title-bar menus, including MCP enable/disable, MCP server settings, client configuration copy, and an About window.
 - Refresh control for disk scanner locations and regression test projects for sync and WPF behavior.
 
-#### Changed
+### Changed
 - Disk scanner navigation refreshes the connected tree, and scanner panels are resizable.
 - Scanner panel headings use sentence capitalization.
+- The custom title bar uses the standard 32 px height and the window has rounded corners on Windows 11 when not maximized.
 - Release workflow now runs the full test suite before packaging assets.
 
-#### Fixed
+### Fixed
 - WPF startup, error-reporting, progress-binding, activity-list refresh, and file-panel header issues.
 - Sync no longer stops for an individual source file that becomes unavailable or changes while it is being synchronized; the file is skipped safely and reported in the event summary.
 

@@ -8,7 +8,7 @@
         WindowStartupLocation="CenterScreen" Background="{DynamicResource AppBackgroundBrush}"
         Foreground="{DynamicResource TextBrush}" StateChanged="Window_StateChanged">
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="40" ResizeBorderThickness="6" GlassFrameThickness="0"
+        <shell:WindowChrome CaptionHeight="32" ResizeBorderThickness="6" GlassFrameThickness="0"
                             CornerRadius="0" UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
@@ -18,7 +18,7 @@
         </Style>
         <Style x:Key="CaptionModePicker" TargetType="ComboBox">
             <Setter Property="Width" Value="150"/>
-            <Setter Property="Height" Value="40"/>
+            <Setter Property="Height" Value="32"/>
             <Setter Property="Margin" Value="0"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="BorderThickness" Value="0"/>
@@ -66,7 +66,7 @@
         </Style>
         <Style x:Key="CaptionButton" TargetType="Button">
             <Setter Property="Width" Value="46"/>
-            <Setter Property="Height" Value="40"/>
+            <Setter Property="Height" Value="32"/>
             <Setter Property="Margin" Value="0"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="BorderThickness" Value="0"/>
@@ -94,6 +94,63 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="CaptionMenuButton" TargetType="Button">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value><ControlTemplate TargetType="Button">
+                    <Border x:Name="MenuChrome" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="MenuChrome" Property="Background" Value="{DynamicResource SurfaceAltBrush}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="MenuChrome" Property="Background" Value="{DynamicResource SurfaceAltBrush}"/></Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="MenuChrome" Property="Background" Value="{DynamicResource SelectionBrush}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate></Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="MenuItemButton" TargetType="Button">
+            <Setter Property="Padding" Value="30,7,16,7"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value><ControlTemplate TargetType="Button">
+                    <Border x:Name="ItemChrome" Background="{TemplateBinding Background}" CornerRadius="3" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          TextElement.Foreground="{TemplateBinding Foreground}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemChrome" Property="Background" Value="{DynamicResource SelectionBrush}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ItemChrome" Property="Background" Value="{DynamicResource SelectionBrush}"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ItemChrome" Property="Opacity" Value="0.45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate></Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="MenuSeparator" TargetType="Border">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Margin" Value="8,4"/>
+            <Setter Property="Background" Value="{DynamicResource BorderBrush}"/>
+        </Style>
+        <Style x:Key="MenuPopupBorder" TargetType="Border">
+            <Setter Property="MinWidth" Value="290"/>
+            <Setter Property="Margin" Value="0,0,12,12"/>
+            <Setter Property="Padding" Value="4"/>
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Effect">
+                <Setter.Value><DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.25"/></Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
@@ -114,7 +171,7 @@
         </Style>
     </Window.Resources>
     <DockPanel x:Name="RootLayout" AutomationProperties.AutomationId="WindowContent">
-        <Border DockPanel.Dock="Top" Height="40" Background="{DynamicResource SurfaceBrush}"
+        <Border DockPanel.Dock="Top" Height="32" Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -129,9 +186,56 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0">
-                    <Image Source="Assets/app.ico" Width="18" Height="18" Margin="0,0,8,0"/>
-                    <TextBlock Text="DiskPulse" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,6,0">
+                        <Image Source="Assets/app.ico" Width="18" Height="18" Margin="0,0,8,0"/>
+                        <TextBlock Text="DiskPulse" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <Button x:Name="SettingsMenuButton" Content="Settings" Style="{StaticResource CaptionMenuButton}"
+                            Click="SettingsMenuButton_Click" ToolTip="Settings and MCP server"
+                            AutomationProperties.AutomationId="SettingsMenu" AutomationProperties.Name="Settings menu"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                    <Button x:Name="HelpMenuButton" Content="Help" Style="{StaticResource CaptionMenuButton}"
+                            Click="HelpMenuButton_Click" ToolTip="Help and about (F1)"
+                            AutomationProperties.AutomationId="HelpMenu" AutomationProperties.Name="Help menu"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                    <Popup x:Name="SettingsMenuPopup" PlacementTarget="{Binding ElementName=SettingsMenuButton}"
+                           Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
+                           Closed="MenuPopup_Closed" PreviewKeyDown="MenuPopup_PreviewKeyDown">
+                        <Border Style="{StaticResource MenuPopupBorder}">
+                            <StackPanel>
+                                <Button x:Name="McpToggleItem" Style="{StaticResource MenuItemButton}" Click="McpToggle_Click"
+                                        AutomationProperties.Name="Enable MCP server">
+                                    <Grid>
+                                        <TextBlock x:Name="McpToggleCheck" Text="✓" Margin="-20,0,0,0" FontWeight="Bold"
+                                                   HorizontalAlignment="Left" Visibility="Hidden"/>
+                                        <TextBlock Text="Enable MCP server"/>
+                                    </Grid>
+                                </Button>
+                                <TextBlock x:Name="McpMenuStatusText" Margin="30,0,16,6" FontSize="11.5" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource MutedTextBrush}" MaxWidth="320" HorizontalAlignment="Left"/>
+                                <Button Style="{StaticResource MenuItemButton}" Content="MCP server settings…" Click="McpSettings_Click"/>
+                                <Button x:Name="CopyMcpConfigItem" Style="{StaticResource MenuItemButton}"
+                                        Content="Copy MCP client configuration" Click="CopyMcpConfig_Click"/>
+                                <Border Style="{StaticResource MenuSeparator}"/>
+                                <Button Style="{StaticResource MenuItemButton}" Content="Open settings folder" Click="OpenDataFolder_Click"/>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                    <Popup x:Name="HelpMenuPopup" PlacementTarget="{Binding ElementName=HelpMenuButton}"
+                           Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
+                           Closed="MenuPopup_Closed" PreviewKeyDown="MenuPopup_PreviewKeyDown">
+                        <Border Style="{StaticResource MenuPopupBorder}">
+                            <StackPanel>
+                                <Button Style="{StaticResource MenuItemButton}" Content="Getting started" Tag="https://github.com/baebranch/disk_pulse#readme" Click="HelpLink_Click"/>
+                                <Button Style="{StaticResource MenuItemButton}" Content="MCP server guide" Tag="https://github.com/baebranch/disk_pulse#mcp-server" Click="HelpLink_Click"/>
+                                <Button Style="{StaticResource MenuItemButton}" Content="Release notes" Tag="https://github.com/baebranch/disk_pulse/blob/main/CHANGELOG.md" Click="HelpLink_Click"/>
+                                <Button Style="{StaticResource MenuItemButton}" Content="Report an issue" Tag="https://github.com/baebranch/disk_pulse/issues" Click="HelpLink_Click"/>
+                                <Border Style="{StaticResource MenuSeparator}"/>
+                                <Button Style="{StaticResource MenuItemButton}" Content="About DiskPulse" Click="About_Click"/>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
                 </StackPanel>
                 <Border Grid.Column="1" Background="{DynamicResource BorderBrush}"/>
                 <ComboBox x:Name="ModePicker" Grid.Column="2" Style="{StaticResource CaptionModePicker}"

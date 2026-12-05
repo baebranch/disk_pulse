@@ -63,6 +63,27 @@ dotnet run --project DiskPulse.Cli -- refresh C:\Data --depth 2 --top 20
 
 CLI results are written as JSON to standard output; errors are JSON on standard error.
 
+## MCP server
+
+DiskPulse includes a [Model Context Protocol](https://modelcontextprotocol.io) server so AI assistants can start scans and ask what is using space. Turn it on from **Settings → Enable MCP server**, or configure it under **Settings → MCP server settings…** (port, access token, whether clients may start scans, and optional allowed scan folders). **Copy MCP client configuration** produces a ready-to-paste snippet:
+
+```json
+{
+  "mcpServers": {
+    "diskpulse": {
+      "url": "http://127.0.0.1:38475/mcp",
+      "headers": { "Authorization": "Bearer <your token>" }
+    }
+  }
+}
+```
+
+The server is off by default, listens on `127.0.0.1` only, requires a bearer token by default, and checks the Host and Origin headers. All tools are read-only; they never modify or delete files. Tools: `list_drives`, `start_scan`, `get_scan_status`, `cancel_scan`, `list_scans`, `get_space_summary`, `find_space_hogs`, `list_directory`, `find_largest`, `search_files` (substring, glob or regex), and `summarize_by_extension`. Without a running MCP scan, queries use the last scan saved by the app.
+
+When building from source, the CLI can serve the same tools over stdio for clients that launch a local command: `dotnet run --project DiskPulse.Cli -- mcp [--read-only]`.
+
+Settings are stored in `%LOCALAPPDATA%\DiskPulse\mcp-settings.json`, including the access token, so treat that file as private.
+
 ## Saved scans and privacy
 
 Completed scans are compressed and stored per Windows user at:
@@ -90,6 +111,7 @@ Source files that are locked, unavailable, or change while being synchronized ar
 - `DiskPulse.App` — WPF desktop application and File Sync UI
 - `DiskPulse.Core` — scanner, models, and saved-scan storage
 - `DiskPulse.Sync` — versioned mirror engine, History retention, and sync models
+- `DiskPulse.Mcp` — MCP server (HTTP and stdio transports) and scan query tools
 - `DiskPulse.Cli` — JSON command-line interface
 - `DiskPulse.App.Tests`, `DiskPulse.Core.Tests`, and `DiskPulse.Sync.Tests` — regression test projects
 - `tools/IconGen` — reproducible application icon generator
@@ -103,7 +125,7 @@ Pushing a version tag in `vMAJOR.MINOR.PATCH` format, such as `v1.1.0`, runs the
 - `SHA256SUMS.txt` — SHA-256 checksums for the executable and ZIP
 - `LICENSE` — the MIT license notice
 
-The executable is unsigned; verify its checksum after downloading and expect Windows SmartScreen to potentially show a warning. Follow the [release checklist](docs/release-checklist.md) before tagging.
+The executable is unsigned; verify its checksum after downloading and expect Windows SmartScreen to potentially show a warning.
 
 ## License
 

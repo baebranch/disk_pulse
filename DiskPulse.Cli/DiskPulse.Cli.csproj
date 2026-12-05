@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DiskPulse.Core\DiskPulse.Core.csproj" />
+    <ProjectReference Include="..\DiskPulse.Mcp\DiskPulse.Mcp.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

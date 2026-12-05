@@ -1,0 +1,26 @@
+<Window x:Class="DiskPulse.App.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="About DiskPulse" Icon="Assets/app.ico" Width="440" SizeToContent="Height"
+        ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBackgroundBrush}" Foreground="{DynamicResource TextBrush}">
+    <DockPanel Margin="24,20,24,18">
+        <Button DockPanel.Dock="Bottom" Content="Close" Width="90" HorizontalAlignment="Right" Margin="0,18,0,0"
+                IsDefault="True" IsCancel="True" Click="Close_Click"/>
+        <StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <Image Source="Assets/app.ico" Width="40" Height="40" Margin="0,0,14,0"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="DiskPulse" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="VersionText" Foreground="{DynamicResource MutedTextBrush}"/>
+                </StackPanel>
+            </StackPanel>
+            <TextBlock Margin="0,16,0,0" TextWrapping="Wrap"
+                       Text="A native Windows disk-space analyzer and versioned file mirror with an MCP server for AI assistants."/>
+            <TextBlock x:Name="DetailsText" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="{DynamicResource MutedTextBrush}"
+                       FontSize="12" LineHeight="19"/>
+            <TextBlock Margin="0,14,0,0" FontSize="12" Foreground="{DynamicResource MutedTextBrush}"
+                       Text="Copyright © Brian Branch 2026. Released under the MIT License."/>
+        </StackPanel>
+    </DockPanel>
+</Window>

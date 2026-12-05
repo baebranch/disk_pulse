@@ -1,4 +1,5 @@
 ﻿using DiskPulse.Core;
+using DiskPulse.Mcp;
 using System.Text.Json;
 
 var json = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -26,6 +27,20 @@ try
                 tree = Export(live.Root, options.Depth, options.Top)
             }, json);
         }
+        return 0;
+    }
+    if (command == "mcp")
+    {
+        // stdout carries only protocol messages; diagnostics must go to stderr.
+        Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+        Console.InputEncoding = new System.Text.UTF8Encoding(false);
+        var service = new DiskAnalysisService(() => new McpServerOptions(AllowStartScans: !args.Contains("--read-only")));
+        var handler = new McpRequestHandler(McpToolRegistry.Create(service), McpRequestHandler.DefaultVersion);
+        using var shutdown = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
+        try { await McpStdioHost.RunAsync(handler, Console.In, Console.Out, shutdown.Token); }
+        catch (OperationCanceledException) { }
+        finally { service.CancelAll(); }
         return 0;
     }
     throw new ArgumentException($"Unknown command '{command}'. Run 'help' for usage.");
@@ -75,6 +90,7 @@ DiskPulse CLI — JSON is written to stdout; errors are JSON on stderr.
   diskpulse drives
   diskpulse scan <path> [--include-hidden|--exclude-hidden] [--min-size <bytes>] [--depth <0-32>] [--top <1-1000>]
   diskpulse refresh <path> [same options]
+  diskpulse mcp [--read-only]     Run an MCP server over stdio (for Kiro, Claude Desktop, VS Code, etc.)
 
 Examples:
   diskpulse drives

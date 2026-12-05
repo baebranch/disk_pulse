@@ -4,6 +4,7 @@
   <Project Path="DiskPulse.Cli/DiskPulse.Cli.csproj" />
   <Project Path="DiskPulse.Core/DiskPulse.Core.csproj" />
   <Project Path="DiskPulse.Core.Tests/DiskPulse.Core.Tests.csproj" />
+  <Project Path="DiskPulse.Mcp/DiskPulse.Mcp.csproj" />
   <Project Path="DiskPulse.Sync/DiskPulse.Sync.csproj" />
   <Project Path="DiskPulse.Sync.Tests/DiskPulse.Sync.Tests.csproj" />
 </Solution>

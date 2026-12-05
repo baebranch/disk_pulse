@@ -1,0 +1,86 @@
+<Window x:Class="DiskPulse.App.McpSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MCP server settings" Icon="Assets/app.ico" Width="660" SizeToContent="Height" MaxHeight="800"
+        ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBackgroundBrush}" Foreground="{DynamicResource TextBrush}">
+    <Window.Resources>
+        <Style x:Key="SectionHeader" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,16,0,6"/>
+        </Style>
+        <Style x:Key="HintText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,4,0,0"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="20,16,20,16">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button x:Name="SaveButton" Content="Save" Width="90" Margin="0,0,8,0" IsDefault="True" Click="Save_Click"
+                    Background="{DynamicResource AccentBrush}" Foreground="{DynamicResource OnAccentBrush}"
+                    BorderBrush="{DynamicResource AccentBrush}" FontWeight="SemiBold"/>
+            <Button Content="Cancel" Width="90" IsCancel="True" Click="Cancel_Click"/>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource MutedTextBrush}"
+                           Text="The MCP server lets AI assistants start scans and ask what is using disk space. It only listens on this computer (127.0.0.1) and its tools are read-only: they never modify or delete files."/>
+
+                <CheckBox x:Name="EnableCheck" Content="Enable MCP server" Margin="0,16,0,0" FontWeight="SemiBold"
+                          AutomationProperties.Name="Enable MCP server"/>
+                <TextBlock x:Name="StatusText" Style="{StaticResource HintText}" Margin="23,4,0,0"/>
+
+                <TextBlock Text="Connection" Style="{StaticResource SectionHeader}"/>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Port" VerticalAlignment="Center" Width="60"/>
+                    <TextBox x:Name="PortBox" Width="90" TextChanged="Settings_Changed" MaxLength="5"
+                             AutomationProperties.Name="MCP server port"/>
+                    <TextBlock Text="1024 – 65535" Style="{StaticResource HintText}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <CheckBox x:Name="RequireTokenCheck" Content="Require an access token" Margin="0,12,0,0"
+                          Click="Settings_Changed"/>
+                <Grid Margin="23,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="TokenBox" IsReadOnly="True" FontFamily="Consolas"
+                             AutomationProperties.Name="Access token"/>
+                    <Button x:Name="CopyTokenButton" Grid.Column="1" Content="Copy" Margin="8,0,0,0" Click="CopyToken_Click"/>
+                    <Button x:Name="RegenerateButton" Grid.Column="2" Content="Regenerate" Margin="8,0,0,0" Click="Regenerate_Click"/>
+                </Grid>
+                <TextBlock Style="{StaticResource HintText}" Margin="23,4,0,0"
+                           Text="Clients send the token as a Bearer header. Keep it private: anyone with it can read your scan results while the server is running. Regenerating invalidates existing client configurations."/>
+
+                <TextBlock Text="Permissions" Style="{StaticResource SectionHeader}"/>
+                <CheckBox x:Name="AllowScansCheck" Content="Allow clients to start scans" Click="Settings_Changed"/>
+                <TextBlock Style="{StaticResource HintText}" Margin="23,4,0,0"
+                           Text="When off, clients can only query the last scan. Scanning reads file metadata (names and sizes) and can be slow and disk-intensive on large drives."/>
+                <TextBlock Text="Allowed scan folders" Margin="0,12,0,4"/>
+                <TextBox x:Name="RootsBox" AcceptsReturn="True" TextWrapping="NoWrap" Height="64"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         AutomationProperties.Name="Allowed scan folders"/>
+                <TextBlock Style="{StaticResource HintText}"
+                           Text="One absolute path per line. Leave empty to allow scanning any drive or folder. Clients can still query results from a previous or saved scan."/>
+
+                <TextBlock Text="Client configuration" Style="{StaticResource SectionHeader}"/>
+                <TextBox x:Name="ConfigBox" IsReadOnly="True" AcceptsReturn="True" FontFamily="Consolas" Height="140"
+                         TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         AutomationProperties.Name="Client configuration JSON"/>
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                    <Button Content="Copy configuration" Click="CopyConfig_Click"/>
+                    <TextBlock x:Name="CopiedText" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource HintText}"/>
+                </StackPanel>
+                <TextBlock Style="{StaticResource HintText}"
+                           Text="Paste this into your MCP client's configuration (for example .kiro/settings/mcp.json, .vscode/mcp.json, or Claude Code). The server must be running for clients to connect."/>
+
+                <TextBlock x:Name="ValidationText" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="#D13438" FontWeight="SemiBold"
+                           AutomationProperties.LiveSetting="Assertive"/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

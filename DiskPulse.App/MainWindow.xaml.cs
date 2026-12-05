@@ -35,12 +35,15 @@ public partial class MainWindow : Window
     private bool _isDarkTheme;
     private bool _updatingModePicker;
     private bool _updatingThemePicker = true;
+    private readonly McpServerController _mcp;
+    private DateTime _lastMenuClosedUtc = DateTime.MinValue;
 
     public MainWindow()
     {
         _elevatedScanRequest = Elevation.ReadElevatedRequest(Environment.GetCommandLineArgs().Skip(1).ToArray());
         InitializeComponent();
         _notifications = new DesktopNotificationService(this);
+        _mcp = StartMcpServer();
         SyncFeatureView.SyncCompleted += SyncFeatureView_SyncCompleted;
         SyncFeatureView.SyncProgressChanged += SyncFeatureView_SyncProgressChanged;
         _drives = DiskScanner.DiscoverDrives().Where(d => d.IsReady).Select((d, i) => new DriveItem(d, i == 0)).ToList();
@@ -68,11 +71,17 @@ public partial class MainWindow : Window
         _windowSource = HwndSource.FromHwnd(handle);
         _windowSource?.AddHook(WindowMessageHook);
         UpdateNativeTitleBar();
+
+        // Ask Windows 11 for rounded corners. DWM squares them automatically when maximized,
+        // and Windows 10 simply rejects the attribute, leaving square corners.
+        var cornerPreference = DwmWindowCornerRound;
+        DwmSetWindowAttribute(handle, DwmWindowCornerPreference, ref cornerPreference, sizeof(int));
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _scanCancellation?.Cancel();
+        _mcp.Dispose();
         SyncFeatureView.CancelOperation();
         SyncFeatureView.SyncCompleted -= SyncFeatureView_SyncCompleted;
         SyncFeatureView.SyncProgressChanged -= SyncFeatureView_SyncProgressChanged;
@@ -878,6 +887,145 @@ public partial class MainWindow : Window
         }
     }
 
+    private McpServerController StartMcpServer()
+    {
+        var settings = McpSettingsStore.Load();
+        var controller = new McpServerController(settings);
+        if (settings.Enabled)
+        {
+            controller.Apply(settings);
+            if (!controller.IsRunning)
+                _notifications.Show("MCP server could not start", controller.LastError ?? "Unknown error.");
+        }
+        return controller;
+    }
+
+    private void SettingsMenuButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (RecentlyClosedMenu()) return;
+        RefreshMcpMenu();
+        HelpMenuPopup.IsOpen = false;
+        SettingsMenuPopup.IsOpen = true;
+    }
+
+    private void HelpMenuButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (RecentlyClosedMenu()) return;
+        SettingsMenuPopup.IsOpen = false;
+        HelpMenuPopup.IsOpen = true;
+    }
+
+    // A StaysOpen=false popup closes on the mouse-down that precedes the button's Click, so a
+    // second click on the same button would immediately reopen it. Ignore that Click.
+    private bool RecentlyClosedMenu() => (DateTime.UtcNow - _lastMenuClosedUtc).TotalMilliseconds < 250;
+
+    private void MenuPopup_Closed(object? sender, EventArgs e) => _lastMenuClosedUtc = DateTime.UtcNow;
+
+    private void MenuPopup_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || sender is not System.Windows.Controls.Primitives.Popup popup) return;
+        popup.IsOpen = false;
+        e.Handled = true;
+    }
+
+    private void CloseMenus()
+    {
+        SettingsMenuPopup.IsOpen = false;
+        HelpMenuPopup.IsOpen = false;
+    }
+
+    private void RefreshMcpMenu()
+    {
+        var settings = _mcp.Settings;
+        McpToggleCheck.Visibility = settings.Enabled ? Visibility.Visible : Visibility.Hidden;
+        McpMenuStatusText.Text = _mcp.StatusText;
+        CopyMcpConfigItem.IsEnabled = settings.Token.Length > 0 || !settings.RequireToken;
+    }
+
+    private void McpToggle_Click(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        var next = _mcp.Settings with { Enabled = !_mcp.Settings.Enabled };
+        McpSettingsStore.Save(next);
+        _mcp.Apply(next);
+        if (next.Enabled && !_mcp.IsRunning)
+            MessageBox.Show(this, $"The MCP server could not start: {_mcp.LastError}", "MCP server",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        else if (next.Enabled)
+            _notifications.Show("MCP server started", _mcp.Settings.ToOptions().Endpoint);
+        else
+            _notifications.Show("MCP server stopped", "AI assistants can no longer connect to DiskPulse.");
+    }
+
+    private void McpSettings_Click(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        new McpSettingsWindow(_mcp) { Owner = this }.ShowDialog();
+    }
+
+    private void CopyMcpConfig_Click(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        try
+        {
+            Clipboard.SetText(_mcp.Settings.BuildClientConfiguration());
+            _notifications.Show("MCP configuration copied",
+                _mcp.IsRunning ? "Paste it into your MCP client's configuration." : "Paste it into your MCP client, then enable the server.");
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            MessageBox.Show(this, "The clipboard is busy. Try again.", "MCP server", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        try
+        {
+            Directory.CreateDirectory(McpSettingsStore.SettingsDirectory);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(McpSettingsStore.SettingsDirectory)
+            { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Could not open the folder: {ex.Message}", "DiskPulse", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void HelpLink_Click(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        if (sender is Button { Tag: string url } && url.StartsWith("https://github.com/baebranch/disk_pulse", StringComparison.Ordinal))
+            OpenLink(url);
+    }
+
+    private void OpenLink(string url)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Could not open {url}: {ex.Message}", "DiskPulse", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void About_Click(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        new AboutWindow(_mcp.StatusText) { Owner = this }.ShowDialog();
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.F1)
+        {
+            e.Handled = true;
+            OpenLink("https://github.com/baebranch/disk_pulse#readme");
+            return;
+        }
+        base.OnPreviewKeyDown(e);
+    }
+
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private void MaximizeRestore_Click(object sender, RoutedEventArgs e) =>
@@ -992,6 +1140,8 @@ public partial class MainWindow : Window
         resources[SystemColors.GrayTextBrushKey] = Make(mutedText);
     }
 
+    private const int DwmWindowCornerPreference = 33;
+    private const int DwmWindowCornerRound = 2;
     private const int WmGetMinMaxInfo = 0x0024;
     private const uint MonitorDefaultToNearest = 0x00000002;
 
