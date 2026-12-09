@@ -91,7 +91,11 @@ public sealed class DuplicateFinderTests
         Write(temp, @"readable1\x.dat", 90_000);
         Write(temp, @"readable2\x.dat", 90_000);
         Write(temp, @"locked\hidden.dat", 90_000);
+        // An elevated process with SeBackupPrivilege enabled (GitHub's Windows runners, or after a DiskScanner test
+        // in this process) bypasses folder ACLs, so the deny rule would have no effect. Turn the privilege off.
+        BackupPrivilege.Disable();
         using var denied = DenyListing(Path.Combine(temp.Path, "locked"));
+        Assert.Throws<UnauthorizedAccessException>(() => Directory.EnumerateFileSystemEntries(Path.Combine(temp.Path, "locked")).ToList());
 
         var progress = new DuplicateProgress();
         var result = await DuplicateFinder.FindAsync([temp.Path], new DuplicateOptions(), progress, CancellationToken.None);
@@ -101,6 +105,9 @@ public sealed class DuplicateFinderTests
         Assert.Equal(1, result.InaccessibleEntries);
     }
 
+    /// <summary>The disk scanner enables backup privilege by design. Where it is available (an elevated process) the
+    /// scanner must read the denied folder completely; where it is not, the folder must be reported inaccessible and
+    /// the scan must still finish. Both outcomes are asserted so the test is meaningful locally and in CI.</summary>
     [Fact]
     public async Task DiskScanner_SkipsUnreadableFoldersAndFinishes()
     {
@@ -108,14 +115,27 @@ public sealed class DuplicateFinderTests
         using var temp = new TemporaryDirectory();
         Write(temp, @"readable\x.dat", 5_000);
         Write(temp, @"locked\hidden.dat", 5_000);
+        BackupPrivilege.Disable();
         using var denied = DenyListing(Path.Combine(temp.Path, "locked"));
 
         var live = new DiskScanner().StartScan([temp.Path], new ScanOptions(), CancellationToken.None);
         await live.Completion;
 
         Assert.Equal(TaskStatus.RanToCompletion, live.Completion.Status);
-        Assert.True(live.Summary.InaccessibleEntries >= 1);
-        Assert.Contains(live.Root.Children, node => node.Name == "locked" && node.IsInaccessible);
+        var locked = Assert.Single(live.Root.Children, node => node.Name == "locked");
+        if (live.Summary.BackupPrivilegeEnabled)
+        {
+            // Administrator backup mode: protected folders are measured, not skipped.
+            Assert.False(locked.IsInaccessible);
+            Assert.Contains(locked.Children, node => node.Name == "hidden.dat");
+            Assert.Equal(0, live.Summary.InaccessibleEntries);
+        }
+        else
+        {
+            Assert.True(locked.IsInaccessible);
+            Assert.True(live.Summary.InaccessibleEntries >= 1);
+            Assert.Empty(locked.Children);
+        }
     }
 
     [Fact]
