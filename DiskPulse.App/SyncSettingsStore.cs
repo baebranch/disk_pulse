@@ -1,3 +1,4 @@
+using DiskPulse.Core;
 using System.IO;
 using System.Text.Json;
 
@@ -32,16 +33,21 @@ internal static class SyncSettingsStore
         {
             if (!File.Exists(SettingsPath)) return SyncSettings.Default;
             var settings = JsonSerializer.Deserialize<SyncSettings>(File.ReadAllText(SettingsPath), JsonOptions);
-            return settings is { Version: CurrentVersion }
-                ? settings with
+            if (settings is { Version: CurrentVersion })
+                return settings with
                 {
                     SourcePath = settings.SourcePath ?? string.Empty,
                     DestinationPath = settings.DestinationPath ?? string.Empty,
                     RetentionDays = settings.RetentionDays is >= 1 and <= 3650 ? settings.RetentionDays : 30
-                }
-                : SyncSettings.Default;
+                };
+            AppLog.Warn("Settings", $"{SettingsPath} has an unsupported version; using defaults.");
+            return SyncSettings.Default;
         }
-        catch { return SyncSettings.Default; }
+        catch (Exception ex)
+        {
+            AppLog.Error("Settings", $"Could not read {SettingsPath}; using defaults", ex);
+            return SyncSettings.Default;
+        }
     }
 
     public static void Save(SyncSettings settings)
@@ -55,11 +61,7 @@ internal static class SyncSettingsStore
                 settings with { Version = CurrentVersion }, JsonOptions));
             File.Move(temporaryPath, SettingsPath, true);
         }
-        catch { /* Sync preferences must never prevent the application from running. */ }
-        finally
-        {
-            try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
-            catch { }
-        }
+        catch (Exception ex) { AppLog.Error("Settings", $"Could not save {SettingsPath}", ex); }
+        finally { SettingsFiles.DeleteTemporary(temporaryPath); }
     }
 }

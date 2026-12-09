@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using System.Windows.Interop;
 using System.Runtime.InteropServices;
@@ -19,7 +20,11 @@ public partial class MainWindow : Window
     private readonly List<DriveItem> _drives = [];
     private readonly DispatcherTimer _liveTimer;
     private readonly System.Diagnostics.Stopwatch _scanStopwatch = new();
-    private readonly Dictionary<string, SavedScanRoot> _savedRoots = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, SavedScanInfo> _savedRoots = new(StringComparer.OrdinalIgnoreCase);
+    // Trees currently on screen, keyed by root path with the file they came from, so re-selecting
+    // drives does not re-read large scans from disk. Only the displayed set is kept in memory.
+    private Dictionary<string, (string File, ScanNode Root)> _displayedRoots = new(StringComparer.OrdinalIgnoreCase);
+    private int _savedLoadVersion;
     private string[] _lastSavedSelection = [];
     private CancellationTokenSource? _scanCancellation;
     private LiveScan? _liveScan;
@@ -37,6 +42,11 @@ public partial class MainWindow : Window
     private bool _updatingThemePicker = true;
     private readonly McpServerController _mcp;
     private DateTime _lastMenuClosedUtc = DateTime.MinValue;
+    private int _nextScanId;
+    private int _activeScanId;
+    private (TaskbarItemProgressState State, double Value) _scanTaskbar = (TaskbarItemProgressState.None, 0);
+    private (TaskbarItemProgressState State, double Value) _syncTaskbar = (TaskbarItemProgressState.None, 0);
+    private (TaskbarItemProgressState State, double Value) _duplicateTaskbar = (TaskbarItemProgressState.None, 0);
 
     public MainWindow()
     {
@@ -46,6 +56,8 @@ public partial class MainWindow : Window
         _mcp = StartMcpServer();
         SyncFeatureView.SyncCompleted += SyncFeatureView_SyncCompleted;
         SyncFeatureView.SyncProgressChanged += SyncFeatureView_SyncProgressChanged;
+        DuplicateFeatureView.ProgressChanged += DuplicateFeatureView_ProgressChanged;
+        DuplicateFeatureView.Completed += DuplicateFeatureView_Completed;
         _drives = DiskScanner.DiscoverDrives().Where(d => d.IsReady).Select((d, i) => new DriveItem(d, i == 0)).ToList();
         foreach (var drive in _drives) ObserveDrive(drive);
         DriveList.ItemsSource = _drives;
@@ -83,6 +95,9 @@ public partial class MainWindow : Window
         _scanCancellation?.Cancel();
         _mcp.Dispose();
         SyncFeatureView.CancelOperation();
+        DuplicateFeatureView.CancelOperation();
+        DuplicateFeatureView.ProgressChanged -= DuplicateFeatureView_ProgressChanged;
+        DuplicateFeatureView.Completed -= DuplicateFeatureView_Completed;
         SyncFeatureView.SyncCompleted -= SyncFeatureView_SyncCompleted;
         SyncFeatureView.SyncProgressChanged -= SyncFeatureView_SyncProgressChanged;
         SavePanelSizes();
@@ -144,12 +159,67 @@ public partial class MainWindow : Window
         SyncCaptionProgressBar.Visibility = e.IsVisible ? Visibility.Visible : Visibility.Collapsed;
         SyncCaptionProgressBar.IsIndeterminate = e.IsIndeterminate;
         SyncCaptionProgressBar.Value = e.Value;
+
+        _syncTaskbar = !e.IsVisible ? (TaskbarItemProgressState.None, 0)
+            : e.IsPaused ? (TaskbarItemProgressState.Paused, e.Value / 100)
+            : e.IsIndeterminate ? (TaskbarItemProgressState.Indeterminate, 0)
+            : (TaskbarItemProgressState.Normal, e.Value / 100);
+        ApplyTaskbarProgress();
+    }
+
+    private void DuplicateFeatureView_ProgressChanged(object? sender, DuplicateProgressChangedEventArgs e)
+    {
+        DuplicateCaptionStatusText.Text = e.Status;
+        DuplicateCaptionStatusText.ToolTip = e.Status;
+        DuplicateProgressLabel.Text = e.ProgressLabel;
+        DuplicateProgressLabel.Visibility = e.IsVisible ? Visibility.Visible : Visibility.Collapsed;
+        DuplicateCaptionProgressBar.Visibility = e.IsVisible ? Visibility.Visible : Visibility.Collapsed;
+        DuplicateCaptionProgressBar.IsIndeterminate = e.IsIndeterminate;
+        DuplicateCaptionProgressBar.Value = e.Value;
+
+        _duplicateTaskbar = !e.IsVisible ? (TaskbarItemProgressState.None, 0)
+            : e.IsIndeterminate ? (TaskbarItemProgressState.Indeterminate, 0)
+            : (TaskbarItemProgressState.Normal, e.Value / 100);
+        ApplyTaskbarProgress();
+    }
+
+    private void DuplicateFeatureView_Completed(object? sender, DuplicateCompletedEventArgs e)
+    {
+        var message = e.Groups == 0
+            ? "No files with the same size and extension were found."
+            : $"{e.Groups:N0} duplicate group(s); {RadialChart.ByteText(e.ReclaimableBytes)} reclaimable.";
+        if (e.SaveFailure is not null) message += " Results could not be saved.";
+        _notifications.Show("Duplicate scan complete", message);
+    }
+
+    /// <summary>Mirrors progress on the taskbar button. A running sync takes precedence, then a duplicate
+    /// scan, then a disk scan, because several can run at once while the user is looking at another mode.</summary>
+    private void ApplyTaskbarProgress()
+    {
+        var (state, value) = _syncTaskbar.State != TaskbarItemProgressState.None ? _syncTaskbar
+            : _duplicateTaskbar.State != TaskbarItemProgressState.None ? _duplicateTaskbar
+            : _scanTaskbar;
+        TaskbarProgress.ProgressState = state;
+        TaskbarProgress.ProgressValue = Math.Clamp(double.IsFinite(value) ? value : 0, 0, 1);
     }
 
     private async void ScanSelected_Click(object sender, RoutedEventArgs e)
     {
         var roots = _drives.Where(d => d.IsSelected).Select(d => d.RootPath).ToArray();
-        if (roots.Length == 0) { StatusText.Text = "Select at least one ready drive."; return; }
+        AppLog.Info("Scanner", $"Start scan clicked: selected [{string.Join(", ", roots)}]");
+        if (_scanCancellation is not null)
+        {
+            AppLog.Warn("Scanner", $"Start scan ignored: scan #{_activeScanId} is still running" +
+                                   (_scanCancellation.IsCancellationRequested ? " (cancellation requested, waiting for it to stop)." : "."));
+            StatusText.Text = "A scan is still running. Cancel it or wait for it to finish.";
+            return;
+        }
+        if (roots.Length == 0)
+        {
+            AppLog.Info("Scanner", "Start scan refused: no location selected.");
+            StatusText.Text = "Select at least one ready drive.";
+            return;
+        }
         if (!Elevation.IsElevated() && RequestElevatedRestart(roots)) return;
 
         await StartScanAsync(roots);
@@ -158,7 +228,12 @@ public partial class MainWindow : Window
     private void Elevate_Click(object sender, RoutedEventArgs e)
     {
         var roots = _drives.Where(d => d.IsSelected).Select(d => d.RootPath).ToArray();
-        if (roots.Length == 0) { StatusText.Text = "Select at least one location before restarting as administrator."; return; }
+        if (roots.Length == 0)
+        {
+            AppLog.Info("Scanner", "Run as administrator refused: no location selected.");
+            StatusText.Text = "Select at least one location before restarting as administrator.";
+            return;
+        }
         RequestElevatedRestart(roots);
     }
 
@@ -175,17 +250,23 @@ public partial class MainWindow : Window
             MessageBoxImage.Information);
         if (answer != MessageBoxResult.Yes)
         {
-            StatusText.Text = "Administrator restart was not requested. No scan was started.";
+            // The caller continues with a normal (non-elevated) scan, so say that rather than "no scan".
+            AppLog.Info("Elevation", "Administrator restart declined; continuing without administrator access.");
+            StatusText.Text = "Continuing without administrator access. Some protected folders may not be measured.";
             return false;
         }
 
+        AppLog.Info("Elevation", $"Restarting as administrator to scan [{string.Join(", ", paths)}].");
         if (Elevation.TryRestartElevated(new ElevatedScanRequest(paths.ToArray(), HiddenCheck.IsChecked == true), out var cancelled, out var error))
         {
+            AppLog.Info("Elevation", "Administrator process started; this instance is closing.");
             _scanCancellation?.Cancel();
             Application.Current.Shutdown();
             return true;
         }
 
+        if (cancelled) AppLog.Info("Elevation", "The administrator prompt (UAC) was cancelled.");
+        else AppLog.Error("Elevation", $"Could not restart as administrator: {error ?? "unknown error"}");
         StatusText.Text = cancelled
             ? "Administrator access was cancelled. DiskPulse is still running normally."
             : $"Could not restart as administrator: {error ?? "unknown error"}";
@@ -197,6 +278,7 @@ public partial class MainWindow : Window
         await LoadSavedScansAsync();
 
         if (_elevatedScanRequest is not { } request) return;
+        AppLog.Info("Elevation", $"Administrator instance starting the requested scan of [{string.Join(", ", request.Paths)}].");
         HiddenCheck.IsChecked = request.IncludeHidden;
         RestoreSelectedLocations(request.Paths);
         StatusText.Text = "Administrator mode enabled. Starting protected scan…";
@@ -205,11 +287,12 @@ public partial class MainWindow : Window
 
     private async Task LoadSavedScansAsync()
     {
-        var savedState = await Task.Run(ScanCacheStore.Load);
+        // Only the small index is read here; each scan file is loaded when its drive is shown.
+        var savedIndex = await Task.Run(ScanCacheStore.LoadIndex);
         _savedRoots.Clear();
-        foreach (var savedRoot in savedState.Roots)
+        foreach (var savedRoot in savedIndex.Roots)
             _savedRoots[Path.GetFullPath(savedRoot.RootPath)] = savedRoot;
-        _lastSavedSelection = savedState.LastSelectedPaths;
+        _lastSavedSelection = savedIndex.LastSelectedPaths;
 
         if (_savedRoots.Count == 0) return;
         _restoringSavedState = true;
@@ -236,7 +319,7 @@ public partial class MainWindow : Window
         }
 
         ApplyDriveFilter();
-        ShowSelectedSavedScan();
+        await ShowSelectedSavedScanAsync();
     }
 
     private void RestoreSelectedLocations(IReadOnlyList<string> paths)
@@ -280,6 +363,7 @@ public partial class MainWindow : Window
         var target = _current;
         if (target is null || string.IsNullOrEmpty(target.FullPath))
         {
+            AppLog.Info("Scanner", "Directory refresh refused: no specific directory is open (the multi-drive overview cannot be refreshed directly).");
             StatusText.Text = "Navigate to a specific directory before refreshing.";
             return;
         }
@@ -315,19 +399,47 @@ public partial class MainWindow : Window
         await StartScanAsync([location.RootPath]);
     }
 
-    private void Cancel_Click(object sender, RoutedEventArgs e) => _scanCancellation?.Cancel();
+    private void Cancel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_scanCancellation is null) AppLog.Info("Scanner", "Cancel clicked with no scan running.");
+        else AppLog.Info("Scanner", $"Cancel requested for scan #{_activeScanId}.");
+        _scanCancellation?.Cancel();
+        UpdateScanButtons();
+    }
+
+    /// <summary>Start is available only while idle; Cancel only while a scan runs and has not
+    /// already been asked to stop. A cancelled scan keeps Start disabled until it has really stopped.</summary>
+    private void UpdateScanButtons()
+    {
+        var running = _scanCancellation;
+        StartScanButton.IsEnabled = running is null;
+        CancelScanButton.IsEnabled = running is { IsCancellationRequested: false };
+    }
 
     private async Task StartScanAsync(IReadOnlyList<string> paths)
     {
+        if (_scanCancellation is not null)
+            AppLog.Warn("Scanner", $"Starting a new scan cancels scan #{_activeScanId}, which is still running.");
         _scanCancellation?.Cancel();
         var cts = _scanCancellation = new CancellationTokenSource();
         var options = new ScanOptions(HiddenCheck.IsChecked == true);
+        var scanId = _activeScanId = ++_nextScanId;
+        AppLog.Info("Scanner", $"Scan #{scanId} requested: [{string.Join(", ", paths)}] · elevated {(Elevation.IsElevated() ? "yes" : "no")}");
 
         LiveScan live;
         try { live = _scanner.StartScan(paths, options, cts.Token); }
-        catch (Exception ex) { StatusText.Text = $"Could not start scan: {ex.Message}"; return; }
+        catch (Exception ex)
+        {
+            AppLog.Error("Scanner", $"Scan #{scanId} could not start", ex);
+            if (ReferenceEquals(_scanCancellation, cts)) _scanCancellation = null;
+            cts.Dispose();
+            UpdateScanButtons();
+            StatusText.Text = $"Could not start scan: {ex.Message}";
+            return;
+        }
 
         _liveScan = live;
+        UpdateScanButtons();
         _displayRoot = live.Root;
         _displayScanTime = null;
         _displayRootCount = GetRoots(live.Root).Count;
@@ -349,43 +461,69 @@ public partial class MainWindow : Window
                 if (ReferenceEquals(_scanCancellation, cts)) _scanCancellation = null;
             }
             cts.Dispose();
+            UpdateScanButtons();
         }
 
         // A newer scan may already own the UI; an older completion must not overwrite it.
-        if (!ReferenceEquals(_liveScan, live)) return;
-        if (live.Completion.IsCanceled) StatusText.Text = "Scan cancelled. Partial results were kept.";
-        else if (live.Completion.IsFaulted) StatusText.Text = $"Scan finished with errors: {live.Completion.Exception?.InnerException?.Message}";
+        if (!ReferenceEquals(_liveScan, live))
+        {
+            AppLog.Info("Scanner", $"Scan #{scanId} ended ({live.Completion.Status}) after a newer scan replaced it; its results are discarded.");
+            return;
+        }
+        if (live.Completion.IsCanceled)
+        {
+            AppLog.Info("Scanner", $"Scan #{scanId} cancelled; partial results kept on screen and not saved.");
+            StatusText.Text = "Scan cancelled. Partial results were kept.";
+        }
+        else if (live.Completion.IsFaulted)
+        {
+            AppLog.Error("Scanner", $"Scan #{scanId} failed; partial results kept on screen and not saved", live.Completion.Exception);
+            StatusText.Text = $"Scan finished with errors: {live.Completion.Exception?.InnerException?.Message} (details in the log: Help → Open log)";
+        }
         else
         {
-            await SaveCompletedScanAsync(live.Root, options, live.Summary);
+            AppLog.Info("Scanner", $"Scan #{scanId} completed; saving results.");
+            var saveFailure = await SaveCompletedScanAsync(live.Root, options, live.Summary);
             var completionMessage = $"{live.Summary.FilesVisited:N0} files scanned; " +
                                     $"{live.Summary.InaccessibleEntries:N0} inaccessible entries.";
             lock (_scanner.SyncRoot)
-                StatusText.Text = $"Scan complete — {live.Summary.FilesVisited:N0} files, {live.Summary.InaccessibleEntries:N0} inaccessible entries.";
-            _notifications.Show("Disk scan complete", completionMessage);
+                StatusText.Text = $"Scan complete — {live.Summary.FilesVisited:N0} files, {live.Summary.InaccessibleEntries:N0} inaccessible entries." +
+                                  SaveFailureSuffix(saveFailure);
+            _notifications.Show("Disk scan complete", saveFailure is null ? completionMessage : completionMessage + " Results could not be saved.");
         }
     }
 
     private async Task RefreshSubtreeAsync(ScanNode target)
     {
         var displayRoot = _displayRoot;
-        if (displayRoot is null) return;
+        if (displayRoot is null)
+        {
+            AppLog.Warn("Scanner", $"Directory refresh of {target.FullPath} refused: no scan is displayed.");
+            return;
+        }
 
+        if (_scanCancellation is not null)
+            AppLog.Warn("Scanner", $"Directory refresh cancels scan #{_activeScanId}, which is still running.");
         _scanCancellation?.Cancel();
         var cts = _scanCancellation = new CancellationTokenSource();
         var options = new ScanOptions(HiddenCheck.IsChecked == true);
+        var scanId = _activeScanId = ++_nextScanId;
+        AppLog.Info("Scanner", $"Scan #{scanId} (directory refresh) requested: {target.FullPath}");
 
         LiveScan live;
         try { live = _scanner.StartScan([target.FullPath], options, cts.Token); }
         catch (Exception ex)
         {
+            AppLog.Error("Scanner", $"Scan #{scanId} (directory refresh of {target.FullPath}) could not start", ex);
             if (ReferenceEquals(_scanCancellation, cts)) _scanCancellation = null;
             cts.Dispose();
+            UpdateScanButtons();
             StatusText.Text = $"Could not refresh directory: {ex.Message}";
             return;
         }
 
         _liveScan = live;
+        UpdateScanButtons();
         BeginScanProgress();
         StatusText.Text = $"Refreshing {target.FullPath}…" +
             (live.Summary.BackupPrivilegeEnabled ? " Backup-mode access enabled." : string.Empty);
@@ -403,18 +541,25 @@ public partial class MainWindow : Window
                 if (ReferenceEquals(_scanCancellation, cts)) _scanCancellation = null;
             }
             cts.Dispose();
+            UpdateScanButtons();
         }
 
         // Keep the existing connected tree unless this refresh completed successfully and still
         // owns the UI. A cancelled or superseded refresh must not replace good cached results.
-        if (!ReferenceEquals(_liveScan, live)) return;
+        if (!ReferenceEquals(_liveScan, live))
+        {
+            AppLog.Info("Scanner", $"Scan #{scanId} (directory refresh) ended ({live.Completion.Status}) after a newer scan replaced it; discarded.");
+            return;
+        }
         if (live.Completion.IsCanceled)
         {
+            AppLog.Info("Scanner", $"Scan #{scanId} (directory refresh) cancelled; existing results kept.");
             StatusText.Text = "Directory refresh cancelled. Existing results were kept.";
             return;
         }
         if (live.Completion.IsFaulted)
         {
+            AppLog.Error("Scanner", $"Scan #{scanId} (directory refresh of {target.FullPath}) failed; existing results kept", live.Completion.Exception);
             StatusText.Text = $"Directory refresh failed; existing results were kept: {live.Completion.Exception?.InnerException?.Message}";
             return;
         }
@@ -427,21 +572,25 @@ public partial class MainWindow : Window
 
         if (!_scanner.ReplaceSubtree(target, live.Root))
         {
+            AppLog.Error("Scanner", $"Scan #{scanId} (directory refresh of {target.FullPath}) finished, but the folder is no longer part of " +
+                                    "the displayed scan (it was detached or the view changed), so the refreshed results were not applied or saved.");
             StatusText.Text = "Directory refresh finished, but the original scan changed before it could be updated.";
             return;
         }
+        AppLog.Info("Scanner", $"Scan #{scanId} (directory refresh) completed and merged into the displayed scan; saving.");
 
         ScanNode? destination;
         lock (_scanner.SyncRoot)
             destination = currentPath is null ? _current : FindNodeByPath(live.Root, currentPath) ?? live.Root;
         if (destination is not null) NavigateTo(destination);
 
-        await SaveCompletedScanAsync(displayRoot, options, live.Summary);
+        var saveFailure = await SaveCompletedScanAsync(displayRoot, options, live.Summary);
         var refreshMessage = $"{live.Summary.FilesVisited:N0} files scanned; " +
                              $"{live.Summary.InaccessibleEntries:N0} inaccessible entries.";
         lock (_scanner.SyncRoot)
-            StatusText.Text = $"Directory refreshed — {live.Summary.FilesVisited:N0} files, {live.Summary.InaccessibleEntries:N0} inaccessible entries.";
-        _notifications.Show("Directory scan complete", refreshMessage);
+            StatusText.Text = $"Directory refreshed — {live.Summary.FilesVisited:N0} files, {live.Summary.InaccessibleEntries:N0} inaccessible entries." +
+                              SaveFailureSuffix(saveFailure);
+        _notifications.Show("Directory scan complete", saveFailure is null ? refreshMessage : refreshMessage + " Results could not be saved.");
     }
 
     private static bool IsDescendantOrSelf(ScanNode? node, ScanNode ancestor)
@@ -464,26 +613,53 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private async Task SaveCompletedScanAsync(ScanNode root, ScanOptions options, ScanSummary summary)
+    private static string SaveFailureSuffix(string? failure) => failure is null
+        ? string.Empty
+        : $" Results could not be saved ({failure}); details are in {ScanCacheStore.LogPath}.";
+
+    /// <summary>Saves every root of a completed scan as its own file, keeping the previous scan of each
+    /// root. Returns a message when something could not be saved, otherwise null.</summary>
+    private async Task<string?> SaveCompletedScanAsync(ScanNode root, ScanOptions options, ScanSummary summary)
     {
         var scannedAt = DateTimeOffset.Now;
-        List<SavedScanRoot> snapshots;
-        lock (_scanner.SyncRoot)
-        {
-            snapshots = GetRoots(root).Select(scanRoot => new SavedScanRoot(
-                scanRoot.FullPath, scannedAt, options.IncludeHidden, summary.FilesVisited,
-                summary.DirectoriesVisited, summary.InaccessibleEntries, ScanNodeSnapshot.Capture(scanRoot))).ToList();
-        }
-
-        foreach (var snapshot in snapshots) _savedRoots[Path.GetFullPath(snapshot.RootPath)] = snapshot;
-        _lastSavedSelection = snapshots.Select(snapshot => snapshot.RootPath).ToArray();
+        List<ScanNode> roots;
+        lock (_scanner.SyncRoot) roots = GetRoots(root).ToList();
         _displayScanTime = scannedAt;
-        _displayRootCount = snapshots.Count;
+        _displayRootCount = roots.Count;
         UpdateScanMetadata();
 
-        var state = new SavedScanState(1, _lastSavedSelection, _savedRoots.Values.ToList());
-        try { await Task.Run(() => ScanCacheStore.Save(state)); }
-        catch { /* The completed in-memory scan remains usable if the user profile is unavailable. */ }
+        var saved = new List<(SavedScanInfo Info, ScanNode Root)>();
+        string? failure = null;
+        await Task.Run(() =>
+        {
+            foreach (var scanRoot in roots)
+            {
+                try
+                {
+                    long files, directories;
+                    lock (_scanner.SyncRoot) { files = scanRoot.FileCount; directories = scanRoot.DirectoryCount; }
+                    var info = ScanCacheStore.SaveRoot(scanRoot, _scanner.SyncRoot, scannedAt, options.IncludeHidden,
+                        files, directories, summary.InaccessibleEntries);
+                    saved.Add((info, scanRoot));
+                }
+                catch (Exception ex)
+                {
+                    // SaveRoot has already logged the full exception; record which root and keep saving the others.
+                    AppLog.Error("Scanner", $"Results for {scanRoot.FullPath} were not saved; other locations are still saved.");
+                    failure ??= $"{scanRoot.FullPath}: {ex.Message}";
+                }
+            }
+            if (saved.Count > 0) ScanCacheStore.SetLastSelection(saved.Select(s => s.Info.RootPath));
+        });
+
+        foreach (var (info, scanRoot) in saved)
+        {
+            var key = Path.GetFullPath(info.RootPath);
+            _savedRoots[key] = info;
+            _displayedRoots[key] = (info.File, scanRoot);
+        }
+        if (saved.Count > 0) _lastSavedSelection = saved.Select(s => s.Info.RootPath).ToArray();
+        return failure;
     }
 
     private static IReadOnlyList<ScanNode> GetRoots(ScanNode root) => root.IsAggregateRoot ? root.Children : [root];
@@ -530,6 +706,13 @@ public partial class MainWindow : Window
 
         ScanProgressBar.IsIndeterminate = progress is null;
         if (progress is { } value) ScanProgressBar.Value = value;
+        if (_scanStopwatch.IsRunning)
+        {
+            _scanTaskbar = progress is { } percent
+                ? (TaskbarItemProgressState.Normal, percent / 100)
+                : (TaskbarItemProgressState.Indeterminate, 0);
+            ApplyTaskbarProgress();
+        }
         ScanTimerText.Text = progress is { } percentage
             ? $"Elapsed {FormatElapsed(_scanStopwatch.Elapsed)} · {percentage:N0}%"
             : $"Elapsed {FormatElapsed(_scanStopwatch.Elapsed)}";
@@ -538,6 +721,8 @@ public partial class MainWindow : Window
     private void CompleteScanProgress(bool completed)
     {
         _scanStopwatch.Stop();
+        _scanTaskbar = (TaskbarItemProgressState.None, 0);
+        ApplyTaskbarProgress();
         ScanProgressBar.IsIndeterminate = false;
         if (completed) ScanProgressBar.Value = 100;
         ScanTimerText.Text = $"Elapsed {FormatElapsed(_scanStopwatch.Elapsed)}" + (completed ? " · complete" : string.Empty);
@@ -701,6 +886,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            AppLog.Error("Scanner", "Could not refresh the list of drives", ex);
             if (_scanCancellation is null)
                 StatusText.Text = $"Could not refresh scan locations: {ex.Message}";
             return;
@@ -782,45 +968,110 @@ public partial class MainWindow : Window
     private void Drive_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(DriveItem.IsSelected) || _restoringSavedState || _scanCancellation is not null) return;
-        Dispatcher.BeginInvoke(ShowSelectedSavedScan, DispatcherPriority.Background);
+        Dispatcher.BeginInvoke(() => { _ = ShowSelectedSavedScanAsync(); }, DispatcherPriority.Background);
     }
 
-    private void ShowSelectedSavedScan()
+    private void ClearSavedDisplay(string? status)
+    {
+        _displayRoot = null;
+        _current = null;
+        _displayScanTime = null;
+        _displayRootCount = 0;
+        SpaceChart.Root = null;
+        CurrentPathText.Text = "No saved scan selected";
+        SummaryText.Text = string.Empty;
+        ScanMetadataText.Text = string.Empty;
+        RootButton.IsEnabled = false;
+        UpButton.IsEnabled = false;
+        ResultsList.ItemsSource = null;
+        SpaceChart.InvalidateVisual();
+        if (status is not null) StatusText.Text = status;
+    }
+
+    private async Task ShowSelectedSavedScanAsync()
     {
         if (_restoringSavedState || _scanCancellation is not null) return;
+
+        // Several selection changes can arrive quickly; only the latest request may update the screen.
+        var version = ++_savedLoadVersion;
         var selectedPaths = _drives.Where(drive => drive.IsSelected).Select(drive => drive.RootPath).ToArray();
         var saved = selectedPaths
-            .Select(path => _savedRoots.TryGetValue(Path.GetFullPath(path), out var root) ? root : null)
-            .Where(root => root is not null)
-            .Cast<SavedScanRoot>()
+            .Select(path => _savedRoots.TryGetValue(Path.GetFullPath(path), out var info) ? info : null)
+            .Where(info => info is not null)
+            .Cast<SavedScanInfo>()
             .ToList();
 
+        var unsaved = selectedPaths.Where(path => !_savedRoots.ContainsKey(Path.GetFullPath(path))).ToArray();
+        if (unsaved.Length > 0)
+            AppLog.Info("Scanner", $"No saved scan exists for [{string.Join(", ", unsaved)}] " +
+                                   $"(saved: [{string.Join(", ", _savedRoots.Keys)}]).");
         if (saved.Count == 0)
         {
-            _displayRoot = null;
-            _current = null;
-            _displayScanTime = null;
-            _displayRootCount = 0;
-            SpaceChart.Root = null;
-            CurrentPathText.Text = "No saved scan selected";
-            SummaryText.Text = string.Empty;
-            ScanMetadataText.Text = string.Empty;
-            RootButton.IsEnabled = false;
-            UpButton.IsEnabled = false;
-            ResultsList.ItemsSource = null;
-            SpaceChart.InvalidateVisual();
-            if (selectedPaths.Length > 0) StatusText.Text = "No saved scan for the selected location. Click Start scan to create one.";
+            ClearSavedDisplay(selectedPaths.Length > 0
+                ? "No saved scan for the selected location. Click Start scan to create one." : null);
             return;
         }
 
-        var roots = saved.Select(root => root.Root.Restore()).ToList();
+        var needed = saved.Where(info =>
+            !(_displayedRoots.TryGetValue(Path.GetFullPath(info.RootPath), out var cached) && cached.File == info.File)).ToList();
+        var loaded = new List<LoadedScan>();
+        if (needed.Count > 0)
+        {
+            StatusText.Text = needed.Count == 1
+                ? $"Loading saved scan of {needed[0].RootPath}…"
+                : $"Loading {needed.Count:N0} saved scans…";
+            loaded = await Task.Run(() => needed.Select(ScanCacheStore.LoadRoot).Where(l => l is not null).Cast<LoadedScan>().ToList());
+            if (version != _savedLoadVersion || _scanCancellation is not null)
+            {
+                AppLog.Info("Scanner", _scanCancellation is not null
+                    ? "Saved-scan load finished after a scan started; the scan's live results stay on screen."
+                    : "Saved-scan load superseded by a newer selection change; showing the newer one.");
+                return;
+            }
+            foreach (var missing in needed.Where(info => !loaded.Any(l =>
+                         string.Equals(Path.GetFullPath(l.Info.RootPath), Path.GetFullPath(info.RootPath), StringComparison.OrdinalIgnoreCase))))
+                AppLog.Error("Scanner", $"Saved scan of {missing.RootPath} could not be loaded (see the ScanCache entries above).");
+        }
+
+        var displayed = new Dictionary<string, (string File, ScanNode Root)>(StringComparer.OrdinalIgnoreCase);
+        var roots = new List<ScanNode>();
+        var scannedTimes = new List<DateTimeOffset>();
+        var usedEarlierScan = false;
+        foreach (var info in saved)
+        {
+            var key = Path.GetFullPath(info.RootPath);
+            var fresh = loaded.FirstOrDefault(l => string.Equals(Path.GetFullPath(l.Info.RootPath), key, StringComparison.OrdinalIgnoreCase));
+            if (fresh is not null)
+            {
+                displayed[key] = (info.File, fresh.Root);
+                roots.Add(fresh.Root);
+                scannedTimes.Add(fresh.Info.ScannedAt);
+                usedEarlierScan |= fresh.FromPrevious;
+            }
+            else if (_displayedRoots.TryGetValue(key, out var cached) && cached.File == info.File)
+            {
+                displayed[key] = cached;
+                roots.Add(cached.Root);
+                scannedTimes.Add(info.ScannedAt);
+            }
+        }
+
+        if (roots.Count == 0)
+        {
+            ClearSavedDisplay("The saved scan could not be read. Click Start scan to create a new one.");
+            return;
+        }
+
+        _displayedRoots = displayed;
         _displayRoot = ScanCacheStore.CreateAggregate(roots);
-        _displayScanTime = saved.Max(root => root.ScannedAt);
+        _displayScanTime = scannedTimes.Max();
         _displayRootCount = roots.Count;
         NavigateTo(_displayRoot);
-        StatusText.Text = saved.Count == selectedPaths.Length
+        StatusText.Text = roots.Count == selectedPaths.Length
             ? "Loaded saved scan results."
-            : $"Loaded saved results for {saved.Count:N0} of {selectedPaths.Length:N0} selected locations.";
+            : $"Loaded saved results for {roots.Count:N0} of {selectedPaths.Length:N0} selected locations.";
+        if (usedEarlierScan)
+            StatusText.Text += " The newest saved scan was unreadable, so the previous one is shown.";
     }
 
     private void DriveList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -847,7 +1098,7 @@ public partial class MainWindow : Window
     private void ModePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingModePicker || ModePicker.SelectedIndex < 0) return;
-        SetAppMode(ModePicker.SelectedIndex == 1 ? "Sync" : "Scanner", persist: true);
+        SetAppMode(ModePicker.SelectedIndex switch { 1 => "Sync", 2 => "Duplicates", _ => "Scanner" }, persist: true);
     }
 
     private void RestoreAppMode()
@@ -858,11 +1109,14 @@ public partial class MainWindow : Window
 
     private void SetAppMode(string mode, bool persist)
     {
+        mode = mode is "Sync" or "Duplicates" ? mode : "Scanner";
+        var showScanner = mode == "Scanner";
         var showSync = mode == "Sync";
+        var showDuplicates = mode == "Duplicates";
         _updatingModePicker = true;
         try
         {
-            var selectedIndex = showSync ? 1 : 0;
+            var selectedIndex = showSync ? 1 : showDuplicates ? 2 : 0;
             if (ModePicker.SelectedIndex != selectedIndex) ModePicker.SelectedIndex = selectedIndex;
         }
         finally
@@ -870,20 +1124,24 @@ public partial class MainWindow : Window
             _updatingModePicker = false;
         }
 
-        ScannerFeatureGrid.Visibility = showSync ? Visibility.Collapsed : Visibility.Visible;
-        ScannerHeaderBar.Visibility = showSync ? Visibility.Collapsed : Visibility.Visible;
-        ScannerCaptionStatus.Visibility = showSync ? Visibility.Collapsed : Visibility.Visible;
+        ScannerFeatureGrid.Visibility = showScanner ? Visibility.Visible : Visibility.Collapsed;
+        ScannerHeaderBar.Visibility = showScanner ? Visibility.Visible : Visibility.Collapsed;
+        ScannerCaptionStatus.Visibility = showScanner ? Visibility.Visible : Visibility.Collapsed;
         SyncCaptionStatus.Visibility = showSync ? Visibility.Visible : Visibility.Collapsed;
         SyncFeatureView.Visibility = showSync ? Visibility.Visible : Visibility.Collapsed;
-        Title = showSync ? "DiskPulse — File Sync" : "DiskPulse — Disk Scanner";
+        DuplicateCaptionStatus.Visibility = showDuplicates ? Visibility.Visible : Visibility.Collapsed;
+        DuplicateFeatureView.Visibility = showDuplicates ? Visibility.Visible : Visibility.Collapsed;
+        Title = showSync ? "DiskPulse — File Sync"
+            : showDuplicates ? "DiskPulse — Duplicate Finder"
+            : "DiskPulse — Disk Scanner";
 
-        if (!showSync)
+        if (showScanner)
             Dispatcher.BeginInvoke(RestorePanelSizes, DispatcherPriority.Loaded);
 
         if (persist)
         {
             var settings = UiSettingsStore.Load();
-            UiSettingsStore.Save(settings with { LastMode = showSync ? "Sync" : "Scanner" });
+            UiSettingsStore.Save(settings with { LastMode = mode });
         }
     }
 
@@ -939,7 +1197,6 @@ public partial class MainWindow : Window
         var settings = _mcp.Settings;
         McpToggleCheck.Visibility = settings.Enabled ? Visibility.Visible : Visibility.Hidden;
         McpMenuStatusText.Text = _mcp.StatusText;
-        CopyMcpConfigItem.IsEnabled = settings.Token.Length > 0 || !settings.RequireToken;
     }
 
     private void McpToggle_Click(object sender, RoutedEventArgs e)
@@ -972,8 +1229,9 @@ public partial class MainWindow : Window
             _notifications.Show("MCP configuration copied",
                 _mcp.IsRunning ? "Paste it into your MCP client's configuration." : "Paste it into your MCP client, then enable the server.");
         }
-        catch (System.Runtime.InteropServices.ExternalException)
+        catch (System.Runtime.InteropServices.ExternalException ex)
         {
+            AppLog.Warn("Mcp", "Could not copy the MCP configuration to the clipboard", ex);
             MessageBox.Show(this, "The clipboard is busy. Try again.", "MCP server", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
@@ -989,7 +1247,44 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            AppLog.Error("App", $"Could not open {McpSettingsStore.SettingsDirectory}", ex);
             MessageBox.Show(this, $"Could not open the folder: {ex.Message}", "DiskPulse", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OpenLog_Click(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        var path = AppLog.CurrentPath;
+        AppLog.Info("App", "Log opened from the Help menu.");
+        try
+        {
+            if (!File.Exists(path))
+            {
+                MessageBox.Show(this, $"No log has been written yet.\n\n{path}", "DiskPulse", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("App", $"Could not open the log {path}", ex);
+            MessageBox.Show(this, $"Could not open the log: {ex.Message}\n\n{path}", "DiskPulse", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
+    {
+        CloseMenus();
+        try
+        {
+            Directory.CreateDirectory(AppLog.Directory);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AppLog.Directory) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("App", $"Could not open the log folder {AppLog.Directory}", ex);
+            MessageBox.Show(this, $"Could not open the log folder: {ex.Message}", "DiskPulse", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -1005,6 +1300,7 @@ public partial class MainWindow : Window
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception ex)
         {
+            AppLog.Error("App", $"Could not open {url}", ex);
             MessageBox.Show(this, $"Could not open {url}: {ex.Message}", "DiskPulse", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

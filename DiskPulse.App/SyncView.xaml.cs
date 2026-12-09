@@ -19,8 +19,10 @@ public sealed class SyncCompletedEventArgs(int completedActions, int warningCoun
 }
 
 public sealed class SyncProgressChangedEventArgs(
-    string status, string progressLabel, bool isVisible, bool isIndeterminate, double value) : EventArgs
+    string status, string progressLabel, bool isVisible, bool isIndeterminate, double value,
+    bool isPaused = false) : EventArgs
 {
+    public bool IsPaused { get; } = isPaused;
     public string Status { get; } = status;
     public string ProgressLabel { get; } = progressLabel;
     public bool IsVisible { get; } = isVisible;
@@ -209,6 +211,7 @@ public partial class SyncView : UserControl
         }
         catch (Exception ex)
         {
+            DiskPulse.Core.AppLog.Error("Sync", "Could not create the sync preview", ex);
             SetStatus($"Could not create preview: {ex.Message}");
         }
         finally
@@ -339,6 +342,7 @@ public partial class SyncView : UserControl
         }
         catch (Exception ex)
         {
+            DiskPulse.Core.AppLog.Error("Sync", "Sync stopped", ex);
             _showDiscoveryCount = false;
             SetStatus($"Sync stopped safely: {ex.Message}");
             _plan = null;
@@ -595,7 +599,7 @@ public partial class SyncView : UserControl
             }
             snapshot = new SyncProgressChangedEventArgs(
                 _status, BuildProgressLabel(displayValue), _progressVisible,
-                _progressIndeterminate, displayValue);
+                _progressIndeterminate, displayValue, _isPaused);
         }
         SyncProgressChanged?.Invoke(this, snapshot);
     }
@@ -658,6 +662,7 @@ public partial class SyncView : UserControl
         }
         catch (Exception ex)
         {
+            DiskPulse.Core.AppLog.Error("Sync", "Could not open the History folder", ex);
             SetStatus($"Could not open history: {ex.Message}");
         }
     }

@@ -1,12 +1,13 @@
+using DiskPulse.Core;
 using System.Net;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace DiskPulse.Mcp;
 
 /// <summary>
 /// Streamable-HTTP MCP endpoint bound to the loopback interface only. It validates the Host and
-/// Origin headers to block DNS-rebinding attacks and, by default, requires a bearer token.
+/// Origin headers to block DNS-rebinding attacks from web pages. It does not authenticate clients:
+/// any process on this computer can connect while the server is running.
 /// </summary>
 public sealed class McpHttpServer : IDisposable
 {
@@ -14,7 +15,6 @@ public sealed class McpHttpServer : IDisposable
 
     private readonly McpRequestHandler _handler;
     private readonly McpServerOptions _options;
-    private readonly byte[] _tokenBytes;
     private HttpListener? _listener;
     private CancellationTokenSource? _stop;
     private long _requestCount;
@@ -24,7 +24,6 @@ public sealed class McpHttpServer : IDisposable
     {
         _handler = handler;
         _options = options;
-        _tokenBytes = Encoding.UTF8.GetBytes(options.Token);
     }
 
     public bool IsRunning => _listener?.IsListening == true;
@@ -39,8 +38,6 @@ public sealed class McpHttpServer : IDisposable
     public void Start()
     {
         if (_options.Port is < 1024 or > 65535) throw new InvalidOperationException("The MCP port must be between 1024 and 65535.");
-        if (_options.RequireToken && _options.Token.Length < 16)
-            throw new InvalidOperationException("A bearer token of at least 16 characters is required.");
 
         var listener = new HttpListener();
         listener.Prefixes.Add($"http://127.0.0.1:{_options.Port}/");
@@ -57,9 +54,13 @@ public sealed class McpHttpServer : IDisposable
         {
             HttpListenerContext context;
             try { context = await listener.GetContextAsync().ConfigureAwait(false); }
-            catch (Exception) when (token.IsCancellationRequested || !listener.IsListening) { break; }
-            catch (HttpListenerException) { continue; }
-            catch (ObjectDisposedException) { break; }
+            catch (Exception) when (token.IsCancellationRequested || !listener.IsListening) { break; } // normal shutdown
+            catch (HttpListenerException ex)
+            {
+                AppLog.Warn("Mcp", "The MCP listener failed to accept a connection; continuing", ex);
+                continue;
+            }
+            catch (ObjectDisposedException) { break; } // listener disposed during shutdown
 
             _ = Task.Run(() => HandleAsync(context, token), token);
         }
@@ -75,15 +76,21 @@ public sealed class McpHttpServer : IDisposable
             response.Headers["X-Content-Type-Options"] = "nosniff";
 
             if (!string.Equals(request.Url?.AbsolutePath.TrimEnd('/'), McpServerOptions.EndpointPath, StringComparison.Ordinal))
-            { Reply(response, 404, "Not found"); return; }
-            if (!IsLoopbackHost(request.Headers["Host"])) { Reply(response, 403, "Forbidden host"); return; }
-            if (request.Headers["Origin"] is { Length: > 0 } origin && !IsLoopbackOrigin(origin))
-            { Reply(response, 403, "Forbidden origin"); return; }
-
-            if (_options.RequireToken && !HasValidToken(request.Headers["Authorization"]))
             {
-                response.Headers["WWW-Authenticate"] = "Bearer realm=\"DiskPulse\"";
-                Reply(response, 401, "Unauthorized");
+                AppLog.Info("Mcp", $"MCP request rejected (404): path {request.Url?.AbsolutePath}");
+                Reply(response, 404, "Not found");
+                return;
+            }
+            if (!IsLoopbackHost(request.Headers["Host"]))
+            {
+                AppLog.Warn("Mcp", $"MCP request rejected (403): Host header '{request.Headers["Host"]}' is not loopback");
+                Reply(response, 403, "Forbidden host");
+                return;
+            }
+            if (request.Headers["Origin"] is { Length: > 0 } origin && !IsLoopbackOrigin(origin))
+            {
+                AppLog.Warn("Mcp", $"MCP request rejected (403): Origin '{origin}' is not loopback (possible browser cross-site request)");
+                Reply(response, 403, "Forbidden origin");
                 return;
             }
 
@@ -111,9 +118,11 @@ public sealed class McpHttpServer : IDisposable
             await response.OutputStream.WriteAsync(bytes, token).ConfigureAwait(false);
             response.Close();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            try { context.Response.Abort(); } catch { }
+            AppLog.Error("Mcp", $"MCP request {context.Request.HttpMethod} {context.Request.Url?.AbsolutePath} failed; connection aborted", ex);
+            try { context.Response.Abort(); }
+            catch (Exception abortException) { AppLog.Warn("Mcp", "Could not abort the failed MCP response", abortException); }
         }
     }
 
@@ -128,14 +137,6 @@ public sealed class McpHttpServer : IDisposable
             if (buffer.Length > MaxBodyBytes) return null;
         }
         return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
-    }
-
-    private bool HasValidToken(string? authorization)
-    {
-        const string prefix = "Bearer ";
-        if (authorization is null || !authorization.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
-        var presented = Encoding.UTF8.GetBytes(authorization[prefix.Length..].Trim());
-        return CryptographicOperations.FixedTimeEquals(presented, _tokenBytes);
     }
 
     private bool IsLoopbackHost(string? host)
@@ -162,8 +163,10 @@ public sealed class McpHttpServer : IDisposable
     public void Dispose()
     {
         _stop?.Cancel();
-        try { _listener?.Stop(); } catch { }
-        try { _listener?.Close(); } catch { }
+        try { _listener?.Stop(); }
+        catch (Exception ex) { AppLog.Warn("Mcp", "Could not stop the MCP listener cleanly", ex); }
+        try { _listener?.Close(); }
+        catch (Exception ex) { AppLog.Warn("Mcp", "Could not close the MCP listener cleanly", ex); }
         _listener = null;
         _stop?.Dispose();
         _stop = null;

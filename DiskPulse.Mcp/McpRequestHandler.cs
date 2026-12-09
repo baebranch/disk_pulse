@@ -1,3 +1,4 @@
+using DiskPulse.Core;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -50,7 +51,11 @@ public sealed class McpRequestHandler
     {
         JsonNode? message;
         try { message = JsonNode.Parse(body); }
-        catch (JsonException) { return Error(null, -32700, "Parse error").ToJsonString(WireJson); }
+        catch (JsonException ex)
+        {
+            AppLog.Warn("Mcp", $"Client sent invalid JSON ({body.Length:N0} chars)", ex);
+            return Error(null, -32700, "Parse error").ToJsonString(WireJson);
+        }
 
         if (message is JsonArray batch)
         {
@@ -83,11 +88,22 @@ public sealed class McpRequestHandler
                 "ping" => Success(id, new JsonObject()),
                 "tools/list" => Success(id, ListTools()),
                 "tools/call" => Success(id, await CallToolAsync(message["params"] as JsonObject, token).ConfigureAwait(false)),
-                _ => Error(id, -32601, $"Method not found: {method}")
+                _ => UnknownMethod(id, method)
             };
         }
-        catch (McpProtocolException ex) { return Error(id, ex.Code, ex.Message); }
+        catch (McpProtocolException ex) { return Error(id, ex.Code, ex.Message); } // logged where it was thrown
         catch (OperationCanceledException) { return Error(id, -32800, "Request cancelled"); }
+        catch (Exception ex)
+        {
+            AppLog.Error("Mcp", $"MCP method {method} failed unexpectedly", ex);
+            return Error(id, -32603, $"Internal error: {ex.Message}");
+        }
+    }
+
+    private static JsonObject UnknownMethod(JsonNode id, string method)
+    {
+        AppLog.Info("Mcp", $"Client called unsupported method {method}.");
+        return Error(id, -32601, $"Method not found: {method}");
     }
 
     private JsonObject Initialize(JsonObject? parameters)
@@ -95,6 +111,8 @@ public sealed class McpRequestHandler
         var requested = parameters?["protocolVersion"] is JsonValue v && v.TryGetValue<string>(out var version) ? version : null;
         var negotiated = requested is not null && SupportedProtocolVersions.Contains(requested)
             ? requested : SupportedProtocolVersions[0];
+        var client = parameters?["clientInfo"]?["name"]?.ToString() ?? "unknown client";
+        AppLog.Info("Mcp", $"MCP session initialised by {client}: requested protocol {requested ?? "(none)"}, using {negotiated}.");
         return new JsonObject
         {
             ["protocolVersion"] = negotiated,
@@ -131,22 +149,37 @@ public sealed class McpRequestHandler
     {
         var name = parameters?["name"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
         if (name is null || !_tools.TryGetValue(name, out var tool))
+        {
+            AppLog.Warn("Mcp", $"Client called an unknown tool: {name ?? "(missing name)"}");
             throw new McpProtocolException(-32602, $"Unknown tool: {name ?? "(missing name)"}");
+        }
 
         var arguments = parameters?["arguments"] is { } node
             ? JsonSerializer.SerializeToElement(node)
             : default;
 
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             var result = await tool.Execute(new ToolArguments(arguments), token).ConfigureAwait(false);
-            return ToolResult(JsonSerializer.Serialize(result, ResultJson), isError: false);
+            var payload = JsonSerializer.Serialize(result, ResultJson);
+            AppLog.Info("Mcp", $"Tool {name} succeeded in {watch.ElapsedMilliseconds:N0} ms ({payload.Length:N0} chars).");
+            return ToolResult(payload, isError: false);
         }
-        catch (McpToolException ex) { return ToolResult(ex.Message, isError: true); }
-        catch (OperationCanceledException) { throw; }
+        catch (McpToolException ex)
+        {
+            AppLog.Info("Mcp", $"Tool {name} returned an error to the client: {ex.Message}");
+            return ToolResult(ex.Message, isError: true);
+        }
+        catch (OperationCanceledException)
+        {
+            AppLog.Info("Mcp", $"Tool {name} cancelled after {watch.ElapsedMilliseconds:N0} ms.");
+            throw;
+        }
         catch (Exception ex)
         {
-            // Never leak stack traces to clients; the message alone is enough to act on.
+            // Clients get the message only; the full stack trace goes to the log.
+            AppLog.Error("Mcp", $"Tool {name} failed unexpectedly", ex);
             return ToolResult($"The tool failed unexpectedly: {ex.Message}", isError: true);
         }
     }

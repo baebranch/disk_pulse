@@ -94,7 +94,7 @@ public static class McpToolRegistry
         """)!.AsObject();
 
     private const string ScanId = """
-        "scanId":{"type":"string","description":"Scan to query (see list_scans). Defaults to the newest scan, or DiskPulse's saved scan when no MCP scan has run."}
+        "scanId":{"type":"string","description":"Scan to query (see list_scans). Defaults to the newest scan from this run, or the most recent saved scan (also 'saved' or 'saved:<path>')."}
         """;
     private const string PathProp = """
         "path":{"type":"string","description":"Absolute path of a scanned folder to restrict the query to. Defaults to the scan root."}
@@ -150,8 +150,25 @@ public static class McpToolRegistry
         });
 
     private static McpTool ListScans(DiskAnalysisService service) => new("list_scans", "List scans",
-        "List scans available to query: recent MCP scans plus 'saved', the last scan completed in the DiskPulse app.",
-        Schema(""), true, (_, _) => Task.FromResult<object>(new { scans = service.ListSessions().Select(StatusOf) }));
+        "List scans available to query: scans started in this run, plus every scan DiskPulse has saved to disk (from the app or earlier MCP runs). " +
+        "Use a saved scan's scanId, such as 'saved:C:\\', or 'saved' for the most recent saved scan.",
+        Schema(""), true, (_, _) => Task.FromResult<object>(new
+        {
+            scans = service.ListSessions().Select(StatusOf),
+            savedScans = service.ListSavedScans().Select(s => new
+            {
+                scanId = "saved:" + s.RootPath,
+                path = s.RootPath,
+                scannedAt = s.ScannedAt,
+                totalBytes = s.SizeBytes,
+                total = TreeQueries.ByteText(s.SizeBytes),
+                filesVisited = s.FilesVisited,
+                directoriesVisited = s.DirectoriesVisited,
+                inaccessibleEntries = s.InaccessibleEntries,
+                includeHidden = s.IncludeHidden,
+                hasPreviousScan = s.PreviousFile is not null
+            })
+        }));
 
     private static object StatusOf(ScanSession session)
     {
@@ -188,6 +205,8 @@ public static class McpToolRegistry
             includeHidden = session.IncludeHidden,
             backupModeEnabled = session.Summary.BackupPrivilegeEnabled,
             error = session.Error,
+            savedToDisk = session.Saved,
+            saveError = session.SaveError,
             partial = session.State is ScanSessionState.Running or ScanSessionState.Cancelled or ScanSessionState.Failed
         };
     }

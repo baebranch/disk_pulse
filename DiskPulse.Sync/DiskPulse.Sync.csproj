@@ -4,4 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Shared diagnostic log (AppLog). -->
+    <ProjectReference Include="..\DiskPulse.Core\DiskPulse.Core.csproj" />
+  </ItemGroup>
 </Project>

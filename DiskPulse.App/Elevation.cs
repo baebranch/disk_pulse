@@ -1,3 +1,4 @@
+using DiskPulse.Core;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -37,11 +38,12 @@ internal static class Elevation
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            cancelled = true;
+            cancelled = true; // ERROR_CANCELLED: the user dismissed the UAC prompt; the caller logs it.
             return false;
         }
         catch (Exception ex)
         {
+            AppLog.Error("Elevation", "Starting the administrator process failed", ex);
             error = ex.Message;
             return false;
         }
@@ -49,12 +51,28 @@ internal static class Elevation
 
     public static ElevatedScanRequest? ReadElevatedRequest(string[] args)
     {
-        if (!IsElevated() || args.Length != 2 || args[0] != "--elevated-scan") return null;
+        if (args.Length == 0) return null;
+        if (args[0] == "--elevated-scan" && !IsElevated())
+        {
+            AppLog.Warn("Elevation", "Started with --elevated-scan but without administrator rights; ignoring the request.");
+            return null;
+        }
+        if (args.Length != 2 || args[0] != "--elevated-scan")
+        {
+            AppLog.Warn("Elevation", $"Ignoring unrecognised command-line arguments: {string.Join(' ', args)}");
+            return null;
+        }
         try
         {
             var request = JsonSerializer.Deserialize<ElevatedScanRequest>(Encoding.UTF8.GetString(Convert.FromBase64String(args[1])));
-            return request is { Paths.Length: > 0 } && request.Paths.All(Path.IsPathRooted) ? request : null;
+            if (request is { Paths.Length: > 0 } && request.Paths.All(Path.IsPathRooted)) return request;
+            AppLog.Error("Elevation", "The administrator scan request had no valid absolute paths; no scan will start automatically.");
+            return null;
         }
-        catch { return null; }
+        catch (Exception ex)
+        {
+            AppLog.Error("Elevation", "Could not read the administrator scan request; no scan will start automatically", ex);
+            return null;
+        }
     }
 }

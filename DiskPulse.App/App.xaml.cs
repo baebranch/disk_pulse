@@ -1,4 +1,6 @@
-﻿using System.IO;
+﻿using DiskPulse.Core;
+using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Threading;
@@ -13,9 +15,23 @@ public partial class App : Application
 
     public App()
     {
+        AppLog.StartSession("DiskPulse app",
+            $"elevated {(Elevation.IsElevated() ? "yes" : "no")} · args [{string.Join(' ', Environment.GetCommandLineArgs().Skip(1).Select(Redact))}]");
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+
+        // WPF reports binding and resource errors only to the debugger by default. Send them to the log too,
+        // so a broken binding in a release build is visible instead of silently showing nothing.
+        PresentationTraceSources.Refresh();
+        PresentationTraceSources.DataBindingSource.Listeners.Add(new WpfTraceListener("Binding"));
+        PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Warning;
+        PresentationTraceSources.ResourceDictionarySource.Listeners.Add(new WpfTraceListener("Resources"));
+        PresentationTraceSources.ResourceDictionarySource.Switch.Level = SourceLevels.Warning;
     }
+
+    // The elevated-restart payload is a scan request, not a secret, but it is long; keep the log readable.
+    private static string Redact(string argument) => argument.Length > 80 ? argument[..20] + "…" : argument;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -36,8 +52,10 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        AppLog.Info("Session", $"==== DiskPulse app exiting with code {e.ApplicationExitCode}");
         DispatcherUnhandledException -= OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
+        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
         base.OnExit(e);
     }
 
@@ -58,26 +76,39 @@ public partial class App : Application
         ReportFatalError("Unhandled application exception", exception, showDialog: false);
     }
 
+    /// <summary>A background task failed and nothing awaited it. These are bugs, but not fatal: log and continue.</summary>
+    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        AppLog.Error("App", "A background task failed and its error was never observed", e.Exception);
+        e.SetObserved();
+    }
+
     private static void ReportFatalError(string context, Exception exception, bool showDialog)
     {
         // Keep the first failure and suppress re-entry from nested dispatcher loops or secondary
         // failures during shutdown. The first exception is the useful diagnostic.
-        if (Interlocked.Exchange(ref _fatalErrorReported, 1) != 0) return;
+        if (Interlocked.Exchange(ref _fatalErrorReported, 1) != 0)
+        {
+            AppLog.Error("App", $"{context} (after an earlier fatal error)", exception);
+            return;
+        }
 
+        AppLog.Error("App", $"FATAL {context}", exception);
         var logPath = WriteErrorLog(context, exception);
         if (!showDialog) return;
 
         try
         {
             MessageBox.Show(
-                $"DiskPulse could not continue. Details were written to:\n\n{logPath}",
+                $"DiskPulse could not continue. Details were written to:\n\n{AppLog.CurrentPath}\n{logPath}",
                 "DiskPulse application error",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
-        catch
+        catch (Exception dialogException)
         {
-            // Never allow error reporting itself to obscure the original failure.
+            // The original failure is already logged; record why it could not also be shown.
+            AppLog.Error("App", "Could not show the fatal error dialog", dialogException);
         }
     }
 
@@ -115,10 +146,29 @@ public partial class App : Application
             }
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLog.Error("App", $"Could not write the fatal error file {path}", ex);
             return false;
         }
     }
-}
 
+    /// <summary>Forwards WPF trace output (binding and resource errors) to the DiskPulse log.</summary>
+    private sealed class WpfTraceListener(string area) : TraceListener
+    {
+        private readonly StringBuilder _pending = new();
+
+        public override void Write(string? message) { lock (_pending) _pending.Append(message); }
+
+        public override void WriteLine(string? message)
+        {
+            string text;
+            lock (_pending)
+            {
+                text = _pending.Append(message).ToString();
+                _pending.Clear();
+            }
+            if (text.Length > 0) AppLog.Warn("Wpf" + area, text);
+        }
+    }
+}

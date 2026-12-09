@@ -3,6 +3,8 @@ using DiskPulse.Mcp;
 using System.Text.Json;
 
 var json = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+// Diagnostics go to the shared log file (never stdout, which carries JSON or MCP protocol messages).
+AppLog.StartSession("DiskPulse CLI", $"command [{string.Join(' ', args)}]");
 try
 {
     if (args.Length == 0 || args[0] is "help" or "--help" or "-h") { PrintHelp(); return 0; }
@@ -47,7 +49,8 @@ try
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine(JsonSerializer.Serialize(new { error = ex.Message }, json));
+    AppLog.Error("Cli", $"Command [{string.Join(' ', args)}] failed", ex);
+    Console.Error.WriteLine(JsonSerializer.Serialize(new { error = ex.Message, log = AppLog.CurrentPath }, json));
     return 2;
 }
 

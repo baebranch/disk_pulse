@@ -1,3 +1,4 @@
+using DiskPulse.Core;
 using DiskPulse.Mcp;
 using System.IO;
 using System.Text.Json;
@@ -8,27 +9,23 @@ internal sealed record McpSettings(
     int Version = 1,
     bool Enabled = false,
     int Port = McpServerOptions.DefaultPort,
-    bool RequireToken = true,
-    string Token = "",
     bool AllowStartScans = true,
     string[]? AllowedScanRoots = null)
 {
     public static McpSettings Default { get; } = new();
 
-    public McpServerOptions ToOptions() => new(Port, RequireToken, Token, AllowStartScans, AllowedScanRoots);
+    public McpServerOptions ToOptions() => new(Port, AllowStartScans, AllowedScanRoots);
 
     /// <summary>Client configuration for MCP hosts that accept a remote HTTP server (Kiro, VS Code, Claude Code, Cursor).</summary>
-    public string BuildClientConfiguration()
-    {
-        var server = new Dictionary<string, object>
+    public string BuildClientConfiguration() => JsonSerializer.Serialize(
+        new Dictionary<string, object>
         {
-            ["url"] = ToOptions().Endpoint
-        };
-        if (RequireToken) server["headers"] = new Dictionary<string, string> { ["Authorization"] = $"Bearer {Token}" };
-        return JsonSerializer.Serialize(
-            new Dictionary<string, object> { ["mcpServers"] = new Dictionary<string, object> { ["diskpulse"] = server } },
-            new JsonSerializerOptions { WriteIndented = true });
-    }
+            ["mcpServers"] = new Dictionary<string, object>
+            {
+                ["diskpulse"] = new Dictionary<string, object> { ["url"] = ToOptions().Endpoint }
+            }
+        },
+        new JsonSerializerOptions { WriteIndented = true });
 }
 
 internal static class McpSettingsStore
@@ -47,30 +44,25 @@ internal static class McpSettingsStore
 
     public static McpSettings Load()
     {
-        McpSettings settings;
         try
         {
-            settings = File.Exists(SettingsPath)
+            // Files written by earlier builds may still contain token fields; they are ignored.
+            var settings = File.Exists(SettingsPath)
                 ? JsonSerializer.Deserialize<McpSettings>(File.ReadAllText(SettingsPath), JsonOptions) ?? McpSettings.Default
                 : McpSettings.Default;
+            return Normalize(settings);
         }
-        catch { settings = McpSettings.Default; }
-
-        var normalized = Normalize(settings);
-        // A token is created once and kept, so a client configuration stays valid across restarts.
-        if (normalized.Token.Length == 0)
+        catch (Exception ex)
         {
-            normalized = normalized with { Token = McpServerOptions.GenerateToken() };
-            Save(normalized);
+            AppLog.Error("Settings", $"Could not read {SettingsPath}; the MCP server will use its defaults (disabled)", ex);
+            return McpSettings.Default;
         }
-        return normalized;
     }
 
     public static McpSettings Normalize(McpSettings settings) => settings with
     {
         Version = CurrentVersion,
         Port = settings.Port is >= 1024 and <= 65535 ? settings.Port : McpServerOptions.DefaultPort,
-        Token = settings.Token is { Length: >= 16 } token ? token.Trim() : string.Empty,
         AllowedScanRoots = (settings.AllowedScanRoots ?? [])
             .Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
@@ -85,7 +77,7 @@ internal static class McpSettingsStore
             File.WriteAllText(temporaryPath, JsonSerializer.Serialize(settings with { Version = CurrentVersion }, JsonOptions));
             File.Move(temporaryPath, SettingsPath, true);
         }
-        catch { /* MCP preferences must never prevent the application from running. */ }
-        finally { try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); } catch { } }
+        catch (Exception ex) { AppLog.Error("Settings", $"Could not save {SettingsPath}", ex); }
+        finally { SettingsFiles.DeleteTemporary(temporaryPath); }
     }
 }

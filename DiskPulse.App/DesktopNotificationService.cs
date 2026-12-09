@@ -29,8 +29,9 @@ internal sealed class DesktopNotificationService : IDisposable
             };
             _notifyIcon.BalloonTipClicked += NotificationClicked;
         }
-        catch
+        catch (Exception ex)
         {
+            DiskPulse.Core.AppLog.Error("Notifications", "Desktop notifications are unavailable; completion messages will only appear in the title bar", ex);
             Dispose();
         }
     }

@@ -4,6 +4,27 @@ All notable changes to DiskPulse are documented here. Versions follow [Semantic 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
+### Added
+- Duplicate Finder mode. Check drives and add folders, then group files with exactly the same size and the same file extension (names may differ). A group can be opened to compare its files side by side with previews that load only for rows on screen. The latest two results are saved and reopen with the view.
+- **Verify contents** option for the Duplicate Finder. It proves duplicates byte-for-byte using a partial and then a full SHA-256 hash, matching any name or extension. Hard links to one physical file are ignored. Cloud-only files are skipped rather than downloaded. Files that cannot be read are counted and logged.
+- Diagnostic log for the app, CLI and MCP server in `%LOCALAPPDATA%\DiskPulse\logs`, opened with **Help → Open log** and **Open log folder**. It records every caught exception with its stack trace and every refused or ignored action with its reason. It also records inaccessible paths, settings and cache problems, WPF binding errors and unobserved task exceptions. Logs are kept for 14 days.
+- Scan and File Sync progress is shown on the Windows taskbar button.
+- Scans started through the MCP server are saved, and can still be queried after restarting DiskPulse. `list_scans` shows them as `saved:<path>`.
+
+### Changed
+- The MCP server no longer uses an access token. It still listens on `127.0.0.1` only and rejects non-loopback Host and Origin headers. While it is running, any program on this computer can connect to it.
+- **Start scan** is disabled while a scan is running, and **Cancel** is enabled only while there is a scan to stop.
+- Saved scans are stored as one streamed file per location, and the previous scan of each location is kept. Older caches are migrated automatically.
+- Pushing or merging to `main` publishes a release when the version in `Directory.Build.props` has no tag yet. The workflow creates the tag after the build and tests pass.
+
+### Fixed
+- Saved scans now persist for very large drives. Previously a multi-million-file scan, such as a 900 GB system drive, ran out of memory while saving. The failure was silent, and it stopped every selected drive from being saved. Save failures are now shown in the status bar and the diagnostic log.
+- Failures that were previously silent are now visible. File Sync diagnostics were compiled out of release builds and are now logged. Elevated restart problems, settings that fell back to defaults, and unreadable saved scans are now logged too.
+- Declining the administrator prompt no longer reports "No scan was started" while a normal scan starts anyway.
+- List rows no longer produce WPF binding errors for item types without an `IsSelected` property.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

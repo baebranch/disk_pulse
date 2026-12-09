@@ -30,6 +30,8 @@ public sealed class ScanSummary
     public long DirectoriesVisited;
     public long InaccessibleEntries;
     public bool BackupPrivilegeEnabled;
+    /// <summary>Logs which paths could not be read and why (the first 100 in full, then a total).</summary>
+    public LimitedLog InaccessibleLog { get; } = new("Scanner", "inaccessible paths");
 }
 
 /// <summary>
@@ -52,9 +54,13 @@ public sealed class DiskScanner
     public object SyncRoot { get; } = new();
 
     public static IReadOnlyList<DriveSnapshot> DiscoverDrives() => DriveInfo.GetDrives()
-        .Select(d => new DriveSnapshot(d.Name, d.RootDirectory.FullName,
-            Safe(() => d.DriveFormat, "Unknown"), Safe(() => d.TotalSize, 0L),
-            Safe(() => d.TotalFreeSpace, 0L), d.IsReady)).ToList();
+        .Select(d => d.IsReady
+            ? new DriveSnapshot(d.Name, d.RootDirectory.FullName,
+                Safe(() => d.DriveFormat, "Unknown", $"the file system of {d.Name}"),
+                Safe(() => d.TotalSize, 0L, $"the size of {d.Name}"),
+                Safe(() => d.TotalFreeSpace, 0L, $"the free space of {d.Name}"), true)
+            // Drives that are not ready (empty card readers, disconnected network drives) are expected; no warning.
+            : new DriveSnapshot(d.Name, d.RootDirectory.FullName, "Unknown", 0, 0, false)).ToList();
 
     /// <summary>Starts scanning one or more roots. The returned tree is populated incrementally on
     /// background threads and can be read/navigated immediately; await <see cref="LiveScan.Completion"/>
@@ -63,6 +69,9 @@ public sealed class DiskScanner
     {
         var distinctPaths = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (distinctPaths.Length == 0) throw new ArgumentException("At least one path is required.", nameof(paths));
+        foreach (var path in distinctPaths)
+            if (!Directory.Exists(path) && !File.Exists(path))
+                AppLog.Warn("Scanner", $"Scan path does not exist or is not accessible: {path}");
         var summary = new ScanSummary
         {
             BackupPrivilegeEnabled = WindowsBackupEnumeration.TryEnableBackupPrivilege()
@@ -87,13 +96,36 @@ public sealed class DiskScanner
 
         // Start workers only after every parent link is established. Otherwise a fast worker can
         // propagate early file sizes before its drive root is attached to the combined root.
+        AppLog.Info("Scanner", $"Scan started: {string.Join(", ", distinctPaths)} · hidden {(options.IncludeHidden ? "included" : "excluded")} · " +
+                               $"backup privilege {(summary.BackupPrivilegeEnabled ? "enabled" : "not available (not elevated)")}");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         var tasks = roots.Select(root => Task.Run(() => root.Populate(token), token)).ToArray();
         return new LiveScan(resultRoot, summary, CompleteScanAsync());
 
         async Task CompleteScanAsync()
         {
-            await Task.WhenAll(tasks).ConfigureAwait(false);
-            ReconcileDriveUsage(roots.Select(root => root.Node));
+            try
+            {
+                await Task.WhenAll(tasks).ConfigureAwait(false);
+                ReconcileDriveUsage(roots.Select(root => root.Node));
+                AppLog.Info("Scanner", $"Scan finished in {watch.Elapsed:hh\\:mm\\:ss}: {string.Join(", ", distinctPaths)} · " +
+                                       $"{summary.FilesVisited:N0} files · {summary.DirectoriesVisited:N0} folders · " +
+                                       $"{summary.InaccessibleEntries:N0} inaccessible");
+            }
+            catch (OperationCanceledException)
+            {
+                AppLog.Info("Scanner", $"Scan cancelled after {watch.Elapsed:hh\\:mm\\:ss}: {string.Join(", ", distinctPaths)} · " +
+                                       $"{summary.FilesVisited:N0} files so far");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Only the first failure surfaces through Task.WhenAll; log every failed root.
+                foreach (var failed in tasks.Where(t => t.IsFaulted))
+                    AppLog.Error("Scanner", $"Scan of {string.Join(", ", distinctPaths)} failed", failed.Exception?.GetBaseException() ?? ex);
+                throw;
+            }
+            finally { summary.InaccessibleLog.Summarize(); }
         }
     }
 
@@ -171,7 +203,7 @@ public sealed class DiskScanner
             if (complete) return;
             if (backupEntries.Count > 0)
             {
-                MarkInaccessible(node, summary);
+                MarkInaccessible(node, summary, null, "backup-mode enumeration stopped part way");
                 return;
             }
         }
@@ -192,7 +224,7 @@ public sealed class DiskScanner
                 }
                 catch (Exception ex) when (IsAccessException(ex))
                 {
-                    MarkInaccessible(node, summary);
+                    MarkInaccessible(node, summary, ex);
                     break;
                 }
 
@@ -205,12 +237,13 @@ public sealed class DiskScanner
                 catch (Exception ex) when (IsAccessException(ex))
                 {
                     Interlocked.Increment(ref summary.InaccessibleEntries);
+                    summary.InaccessibleLog.Warn($"Could not read {entry.FullName}", ex);
                 }
             }
         }
         catch (Exception ex) when (IsAccessException(ex))
         {
-            MarkInaccessible(node, summary);
+            MarkInaccessible(node, summary, ex);
         }
         finally
         {
@@ -245,10 +278,11 @@ public sealed class DiskScanner
         AddSize(parent, file.SizeBytes, 1, 0);
     }
 
-    private void MarkInaccessible(ScanNode node, ScanSummary summary)
+    private void MarkInaccessible(ScanNode node, ScanSummary summary, Exception? exception, string? reason = null)
     {
         lock (SyncRoot) node.IsInaccessible = true;
         Interlocked.Increment(ref summary.InaccessibleEntries);
+        summary.InaccessibleLog.Warn(reason is null ? $"Could not read {node.FullPath}" : $"Could not fully read {node.FullPath}: {reason}", exception);
     }
 
     private static bool IsAccessException(Exception exception) => exception is
@@ -315,6 +349,7 @@ public sealed class DiskScanner
         {
             inaccessible = true;
             Interlocked.Increment(ref summary.InaccessibleEntries);
+            summary.InaccessibleLog.Warn($"Could not read the size of {file.FullName}", ex);
         }
         Interlocked.Increment(ref summary.FilesVisited);
         return new ScanNode
@@ -344,8 +379,20 @@ public sealed class DiskScanner
                     StringComparison.OrdinalIgnoreCase)) return null;
             return (drive.TotalSize, drive.TotalFreeSpace);
         }
-        catch { return null; }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Scanner", $"Could not read drive capacity for {directory.FullName}; progress will be shown without a percentage", ex);
+            return null;
+        }
     }
 
-    private static T Safe<T>(Func<T> getter, T fallback) { try { return getter(); } catch { return fallback; } }
+    private static T Safe<T>(Func<T> getter, T fallback, string what)
+    {
+        try { return getter(); }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Scanner", $"Could not read {what}", ex);
+            return fallback;
+        }
+    }
 }

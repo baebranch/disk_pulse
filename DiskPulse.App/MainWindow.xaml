@@ -7,6 +7,9 @@
         Title="DiskPulse" Icon="Assets/app.ico" Width="1280" Height="820" MinWidth="900" MinHeight="620"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource AppBackgroundBrush}"
         Foreground="{DynamicResource TextBrush}" StateChanged="Window_StateChanged">
+    <Window.TaskbarItemInfo>
+        <shell:TaskbarItemInfo x:Name="TaskbarProgress"/>
+    </Window.TaskbarItemInfo>
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="32" ResizeBorderThickness="6" GlassFrameThickness="0"
                             CornerRadius="0" UseAeroCaptionButtons="False"/>
@@ -232,6 +235,11 @@
                                 <Button Style="{StaticResource MenuItemButton}" Content="Release notes" Tag="https://github.com/baebranch/disk_pulse/blob/main/CHANGELOG.md" Click="HelpLink_Click"/>
                                 <Button Style="{StaticResource MenuItemButton}" Content="Report an issue" Tag="https://github.com/baebranch/disk_pulse/issues" Click="HelpLink_Click"/>
                                 <Border Style="{StaticResource MenuSeparator}"/>
+                                <Button Style="{StaticResource MenuItemButton}" Content="Open log" Click="OpenLog_Click"
+                                        ToolTip="Open today's diagnostic log"/>
+                                <Button Style="{StaticResource MenuItemButton}" Content="Open log folder" Click="OpenLogFolder_Click"
+                                        ToolTip="Open the folder with all diagnostic logs"/>
+                                <Border Style="{StaticResource MenuSeparator}"/>
                                 <Button Style="{StaticResource MenuItemButton}" Content="About DiskPulse" Click="About_Click"/>
                             </StackPanel>
                         </Border>
@@ -243,6 +251,7 @@
                           shell:WindowChrome.IsHitTestVisibleInChrome="True">
                     <ComboBoxItem Content="Disk Scanner"/>
                     <ComboBoxItem Content="File Sync"/>
+                    <ComboBoxItem Content="Duplicate Finder"/>
                 </ComboBox>
                 <Border Grid.Column="3" Background="{DynamicResource BorderBrush}"/>
                 <ComboBox x:Name="ThemePicker" Grid.Column="4" Width="100" Style="{StaticResource CaptionModePicker}"
@@ -284,6 +293,22 @@
                                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}"
                                  VerticalAlignment="Center" Visibility="Collapsed" ToolTip="File sync progress"/>
                 </Grid>
+                <Grid x:Name="DuplicateCaptionStatus" Grid.Column="6" Margin="12,0,10,0" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="DuplicateCaptionStatusText" Text="Choose drives or folders, then click Start scan."
+                               Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="DuplicateProgressLabel" Grid.Column="1" Foreground="{DynamicResource MutedTextBrush}"
+                               VerticalAlignment="Center" Visibility="Collapsed" Margin="10,0"/>
+                    <ProgressBar x:Name="DuplicateCaptionProgressBar" Grid.Column="2" Width="120" Height="6"
+                                 Minimum="0" Maximum="100" Foreground="Black"
+                                 Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                 VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Duplicate scan progress"/>
+                </Grid>
                 <Button Grid.Column="7" Content="&#xE921;" Style="{StaticResource CaptionButton}"
                         Click="Minimize_Click" ToolTip="Minimize"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
@@ -298,12 +323,12 @@
         <Border x:Name="ScannerHeaderBar" DockPanel.Dock="Top" Height="51" Padding="10,8" Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
             <StackPanel x:Name="ScannerCommands" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Click="ScanSelected_Click" Style="{StaticResource PrimaryButton}" ToolTip="Scan every checked drive">
+                <Button x:Name="StartScanButton" Click="ScanSelected_Click" Style="{StaticResource PrimaryButton}" ToolTip="Scan every checked drive">
                     <TextBlock Text="▶  Start scan" Foreground="{DynamicResource OnAccentBrush}"/>
                 </Button>
                 <Button x:Name="ElevateButton" Click="Elevate_Click" Style="{StaticResource ActionButton}" ToolTip="Restart with administrator access for protected folders">Run as administrator</Button>
                 <Button Click="Browse_Click" Style="{StaticResource ActionButton}" ToolTip="Choose any folder to scan">Browse…</Button>
-                <Button Click="Cancel_Click" Style="{StaticResource ActionButton}" ToolTip="Stop the running scan">Cancel</Button>
+                <Button x:Name="CancelScanButton" Click="Cancel_Click" Style="{StaticResource ActionButton}" IsEnabled="False" ToolTip="Stop the running scan">Cancel</Button>
             </StackPanel>
         </Border>
         <Grid>
@@ -350,6 +375,7 @@
                                    TextWrapping="Wrap" Foreground="{DynamicResource MutedTextBrush}" FontSize="11" Margin="0,8,0,0"/>
                     </StackPanel>
                     <ListBox x:Name="DriveList" PreviewMouseLeftButtonDown="DriveList_PreviewMouseLeftButtonDown" BorderThickness="0" Background="Transparent"
+                             ItemContainerStyle="{StaticResource LocationListItem}"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
@@ -449,6 +475,7 @@
             </Grid>
         </Grid>
         <local:SyncView x:Name="SyncFeatureView" Visibility="Collapsed"/>
+        <local:DuplicateView x:Name="DuplicateFeatureView" Visibility="Collapsed"/>
         </Grid>
     </DockPanel>
 </Window>

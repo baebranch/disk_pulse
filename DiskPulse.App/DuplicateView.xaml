@@ -1,0 +1,334 @@
+<UserControl x:Class="DiskPulse.App.DuplicateView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:DiskPulse.App"
+    xmlns:fluent="clr-namespace:FluentIcons.Wpf;assembly=FluentIcons.Wpf"
+    Background="{DynamicResource AppBackgroundBrush}"
+    Foreground="{DynamicResource TextBrush}">
+    <UserControl.Resources>
+        <Style x:Key="DupPanel" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="7"/>
+        </Style>
+        <Style x:Key="DupPrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="MinHeight" Value="34"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+        </Style>
+        <Style x:Key="DupIconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+        <Style x:Key="DupSplitter" TargetType="GridSplitter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Opacity" Value="0.65"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource BorderBrush}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="MutedText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
+            <Setter Property="FontSize" Value="11.5"/>
+        </Style>
+        <Style x:Key="EmptyText" TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="TextAlignment" Value="Center"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="24"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+        </Style>
+        <!-- Group and file rows use their own containers for the selection border and row dividers. -->
+        <Style x:Key="DupSelectableItem" TargetType="ListBoxItem">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Padding" Value="6,5"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="Transparent"
+                                BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SurfaceAltBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectionBrush}"/>
+                                <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DupRowItem" TargetType="ListBoxItem">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="0,0,0,1" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SurfaceAltBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" MinHeight="51" Padding="10,8" Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="StartButton" Style="{StaticResource DupPrimaryButton}" Click="Start_Click"
+                            AutomationProperties.AutomationId="DuplicateStart" ToolTip="Scan the checked drives and folders for files with matching sizes">
+                        <TextBlock Text="▶  Start scan" Foreground="{DynamicResource OnAccentBrush}"/>
+                    </Button>
+                    <Button x:Name="CancelButton" Content="Cancel" MinHeight="34" Margin="0,0,8,0" IsEnabled="False"
+                            Click="Cancel_Click" ToolTip="Stop the running scan; previous results are kept"/>
+                    <Button x:Name="AddFolderButton" Content="Add folder…" MinHeight="34" Click="AddFolder_Click"
+                            ToolTip="Add one or more folders to the list of locations"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Margin="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="LocationsColumn" Width="250" MinWidth="200" MaxWidth="420"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*" MinWidth="560"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Style="{StaticResource DupPanel}" Padding="12">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Locations" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Style="{StaticResource DupIconButton}" Click="RefreshLocations_Click"
+                                ToolTip="Refresh available drives" AutomationProperties.Name="Refresh drives">
+                            <fluent:FluentIcon Icon="ArrowClockwise" IconSize="Size16" Foreground="{DynamicResource TextBrush}"/>
+                        </Button>
+                    </Grid>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <TextBlock Text="Minimum file size" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="MinSizeCombo" SelectionChanged="Option_Changed"
+                                  AutomationProperties.Name="Minimum file size">
+                            <ComboBoxItem Content="Any size" Tag="1"/>
+                            <ComboBoxItem Content="4 KB or larger" Tag="4096"/>
+                            <ComboBoxItem Content="64 KB or larger" Tag="65536"/>
+                            <ComboBoxItem Content="1 MB or larger" Tag="1048576"/>
+                            <ComboBoxItem Content="10 MB or larger" Tag="10485760"/>
+                            <ComboBoxItem Content="100 MB or larger" Tag="104857600"/>
+                        </ComboBox>
+                        <CheckBox x:Name="HiddenCheck" Margin="0,10,0,0" IsChecked="True" Click="Option_Changed"
+                                  Content="Include hidden &amp; system files"/>
+                        <CheckBox x:Name="VerifyCheck" Margin="0,10,0,0" Click="Option_Changed"
+                                  Content="Verify contents"
+                                  AutomationProperties.HelpText="Read candidate files and compare SHA-256 hashes so only identical files are reported"/>
+                        <TextBlock x:Name="ModeHelpText" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    </StackPanel>
+                    <ListBox x:Name="LocationList" BorderThickness="0" Background="Transparent"
+                             ItemContainerStyle="{StaticResource LocationListItem}"
+                             PreviewMouseLeftButtonDown="LocationList_PreviewMouseLeftButtonDown"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox IsChecked="{Binding IsSelected}" ToolTip="{Binding Path}" Margin="0,2"
+                                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                        <Grid Margin="3,0,0,0" ClipToBounds="True">
+                                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                                            <TextBlock Grid.Row="1" Text="{Binding Details}" TextTrimming="CharacterEllipsis"
+                                                       Style="{StaticResource MutedText}" FontSize="11"/>
+                                        </Grid>
+                                    </CheckBox>
+                                    <Button Grid.Column="1" Content="✕" Click="RemoveLocation_Click" Padding="6,0" Margin="4,0,0,0"
+                                            MinHeight="24" ToolTip="Remove this folder from the list" Visibility="{Binding RemoveVisibility}"
+                                            AutomationProperties.Name="Remove folder"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+            <GridSplitter Grid.Column="1" Style="{StaticResource DupSplitter}" HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                          ShowsPreview="True" ToolTip="Drag to resize the locations panel"/>
+
+            <Grid Grid.Column="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="GroupsColumn" Width="380" MinWidth="280"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*" MinWidth="320"/>
+                </Grid.ColumnDefinitions>
+
+                <Border Style="{StaticResource DupPanel}" Padding="1">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Padding="12,9" Background="{DynamicResource SurfaceAltBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" CornerRadius="6,6,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="SummaryText" Text="Duplicate groups" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="MetaText" Style="{StaticResource MutedText}" Margin="0,2,0,0"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="FilterBox" Height="30" TextChanged="Filter_Changed"
+                                             ToolTip="Show only groups with a file whose path contains this text"
+                                             AutomationProperties.Name="Filter groups"/>
+                                    <ComboBox x:Name="SortCombo" Grid.Column="1" Width="150" Height="30" Margin="8,0,0,0"
+                                              SelectionChanged="Sort_Changed" AutomationProperties.Name="Sort groups">
+                                        <ComboBoxItem Content="Most reclaimable" Tag="Reclaimable" IsSelected="True"/>
+                                        <ComboBoxItem Content="Largest files" Tag="Size"/>
+                                        <ComboBoxItem Content="Most copies" Tag="Copies"/>
+                                        <ComboBoxItem Content="Name (A–Z)" Tag="Name"/>
+                                    </ComboBox>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <Grid>
+                            <ListBox x:Name="GroupList" BorderThickness="0" Background="Transparent"
+                                     ItemContainerStyle="{StaticResource DupSelectableItem}"
+                                     SelectionChanged="GroupList_SelectionChanged"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     VirtualizingPanel.ScrollUnit="Pixel"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     AutomationProperties.Name="Duplicate groups">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="60"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="54" Height="54" CornerRadius="4" Background="{DynamicResource SurfaceAltBrush}"
+                                                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" ClipToBounds="True">
+                                                <local:ThumbnailImage FilePath="{Binding PreviewPath}" DecodeSize="96" Margin="1"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,0,0">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Summary}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis"/>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Reclaimable}" Style="{StaticResource MutedText}"/>
+                                                    <TextBlock Text=" · " Style="{StaticResource MutedText}"/>
+                                                    <TextBlock Text="{Binding ExtensionLabel}" Style="{StaticResource MutedText}"/>
+                                                    <TextBlock Text=" · " Style="{StaticResource MutedText}"/>
+                                                    <TextBlock Text="{Binding MatchLabel}" FontSize="11.5" ToolTip="{Binding MatchToolTip}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsVerified}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="GroupsEmptyText" Style="{StaticResource EmptyText}"/>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+
+                <GridSplitter Grid.Column="1" Style="{StaticResource DupSplitter}" HorizontalAlignment="Stretch"
+                              VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                              ShowsPreview="True" ToolTip="Drag to resize the groups and files panels"/>
+
+                <Border Grid.Column="2" Style="{StaticResource DupPanel}" Padding="1">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Padding="12,9" Background="{DynamicResource SurfaceAltBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" CornerRadius="6,6,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="DetailsTitle" Text="Files" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="DetailsSubtitle" Style="{StaticResource MutedText}" Margin="0,2,0,0"
+                                           TextTrimming="CharacterEllipsis"
+                                           Text="Compare the files in a group side by side"/>
+                            </StackPanel>
+                        </Border>
+                        <Grid>
+                            <ListBox x:Name="FilesList" BorderThickness="0" Background="Transparent"
+                                     ItemContainerStyle="{StaticResource DupRowItem}"
+                                     MouseDoubleClick="FilesList_MouseDoubleClick"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     VirtualizingPanel.ScrollUnit="Pixel"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     AutomationProperties.Name="Files in the selected group">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="8,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="124"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="116" Height="116" CornerRadius="5" Background="{DynamicResource SurfaceAltBrush}"
+                                                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" ClipToBounds="True">
+                                                <local:ThumbnailImage FilePath="{Binding FullPath}" DecodeSize="232" Margin="2"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding FullPath}"/>
+                                                <TextBlock Text="{Binding Folder}" Style="{StaticResource MutedText}"
+                                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" Margin="0,2,0,0"/>
+                                                <TextBlock Text="{Binding Details}" Style="{StaticResource MutedText}" Margin="0,2,0,0"/>
+                                                <TextBlock Text="{Binding Status}" Foreground="#C42B1C" FontWeight="SemiBold" FontSize="11.5"
+                                                           Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                <Button Content="Show in folder" Click="ShowInFolder_Click" Margin="0,0,0,6" MinHeight="30"
+                                                        ToolTip="Open File Explorer with this file selected"/>
+                                                <Button Content="Copy path" Click="CopyPath_Click" MinHeight="30"
+                                                        ToolTip="Copy the full path to the clipboard"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="FilesEmptyText" Style="{StaticResource EmptyText}"
+                                       Text="Select a group to compare its files."/>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</UserControl>

@@ -40,21 +40,8 @@
                     <TextBlock Text="1024 – 65535" Style="{StaticResource HintText}" Margin="10,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
-                <CheckBox x:Name="RequireTokenCheck" Content="Require an access token" Margin="0,12,0,0"
-                          Click="Settings_Changed"/>
-                <Grid Margin="23,8,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBox x:Name="TokenBox" IsReadOnly="True" FontFamily="Consolas"
-                             AutomationProperties.Name="Access token"/>
-                    <Button x:Name="CopyTokenButton" Grid.Column="1" Content="Copy" Margin="8,0,0,0" Click="CopyToken_Click"/>
-                    <Button x:Name="RegenerateButton" Grid.Column="2" Content="Regenerate" Margin="8,0,0,0" Click="Regenerate_Click"/>
-                </Grid>
-                <TextBlock Style="{StaticResource HintText}" Margin="23,4,0,0"
-                           Text="Clients send the token as a Bearer header. Keep it private: anyone with it can read your scan results while the server is running. Regenerating invalidates existing client configurations."/>
+                <TextBlock Style="{StaticResource HintText}" Margin="0,8,0,0"
+                           Text="No sign-in is required: while the server is running, any program on this computer can connect and read scan results."/>
 
                 <TextBlock Text="Permissions" Style="{StaticResource SectionHeader}"/>
                 <CheckBox x:Name="AllowScansCheck" Content="Allow clients to start scans" Click="Settings_Changed"/>

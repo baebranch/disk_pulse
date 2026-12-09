@@ -8,7 +8,6 @@ namespace DiskPulse.App;
 public partial class McpSettingsWindow : Window
 {
     private readonly McpServerController _controller;
-    private string _token;
     private bool _loading = true;
 
     internal McpSettingsWindow(McpServerController controller)
@@ -18,10 +17,8 @@ public partial class McpSettingsWindow : Window
         WindowTheme.ApplyTitleBar(this);
 
         var settings = controller.Settings;
-        _token = settings.Token.Length > 0 ? settings.Token : McpServerOptions.GenerateToken();
         EnableCheck.IsChecked = settings.Enabled;
         PortBox.Text = settings.Port.ToString();
-        RequireTokenCheck.IsChecked = settings.RequireToken;
         AllowScansCheck.IsChecked = settings.AllowStartScans;
         RootsBox.Text = string.Join(Environment.NewLine, settings.AllowedScanRoots ?? []);
         StatusText.Text = controller.StatusText;
@@ -34,22 +31,17 @@ public partial class McpSettingsWindow : Window
         if (!_loading) Refresh();
     }
 
-    /// <summary>Re-renders everything derived from the controls: token visibility and the sample configuration.</summary>
+    /// <summary>Re-renders the sample client configuration from the current controls.</summary>
     private void Refresh()
     {
-        var requireToken = RequireTokenCheck.IsChecked == true;
-        TokenBox.Text = requireToken ? _token : "(no token required)";
-        TokenBox.IsEnabled = requireToken;
-        CopyTokenButton.IsEnabled = requireToken;
-        RegenerateButton.IsEnabled = requireToken;
         CopiedText.Text = string.Empty;
         ConfigBox.Text = BuildSettings(validate: false).BuildClientConfiguration();
     }
 
     private McpSettings BuildSettings(bool validate)
     {
-        var port = int.TryParse(PortBox.Text.Trim(), out var parsed) ? parsed : McpServerOptions.DefaultPort;
-        if (validate && (port is < 1024 or > 65535 || !int.TryParse(PortBox.Text.Trim(), out _)))
+        var portValid = int.TryParse(PortBox.Text.Trim(), out var port);
+        if (validate && (!portValid || port is < 1024 or > 65535))
             throw new FormatException("Enter a port number between 1024 and 65535.");
 
         var roots = RootsBox.Text
@@ -64,33 +56,21 @@ public partial class McpSettingsWindow : Window
 
         return McpSettingsStore.Normalize(new McpSettings(
             Enabled: EnableCheck.IsChecked == true,
-            Port: port,
-            RequireToken: RequireTokenCheck.IsChecked == true,
-            Token: _token,
+            Port: portValid ? port : McpServerOptions.DefaultPort,
             AllowStartScans: AllowScansCheck.IsChecked == true,
             AllowedScanRoots: roots));
     }
 
-    private void Regenerate_Click(object sender, RoutedEventArgs e)
-    {
-        _token = McpServerOptions.GenerateToken();
-        Refresh();
-    }
-
-    private void CopyToken_Click(object sender, RoutedEventArgs e) => CopyToClipboard(_token, "Token copied.");
-
-    private void CopyConfig_Click(object sender, RoutedEventArgs e) =>
-        CopyToClipboard(ConfigBox.Text, "Configuration copied.");
-
-    private void CopyToClipboard(string text, string confirmation)
+    private void CopyConfig_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            Clipboard.SetText(text);
-            CopiedText.Text = confirmation;
+            Clipboard.SetText(ConfigBox.Text);
+            CopiedText.Text = "Configuration copied.";
         }
-        catch (System.Runtime.InteropServices.ExternalException)
+        catch (System.Runtime.InteropServices.ExternalException ex)
         {
+            DiskPulse.Core.AppLog.Warn("Mcp", "Could not copy the MCP configuration to the clipboard", ex);
             CopiedText.Text = "The clipboard is busy. Try again.";
         }
     }
@@ -108,6 +88,7 @@ public partial class McpSettingsWindow : Window
 
         // The settings are saved either way, but a server that cannot start should be explained
         // while the user is still looking at the port that caused it.
+        DiskPulse.Core.AppLog.Info("Mcp", $"MCP settings saved: enabled {settings.Enabled}, port {settings.Port}.");
         if (settings.Enabled && !_controller.IsRunning)
         {
             ValidationText.Text = $"Settings saved, but the server could not start: {_controller.LastError}";

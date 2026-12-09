@@ -1,3 +1,4 @@
+using DiskPulse.Core;
 using DiskPulse.Mcp;
 using System.Net;
 
@@ -49,19 +50,24 @@ internal sealed class McpServerController : IDisposable
             var server = new McpHttpServer(_handler, _settings.ToOptions());
             server.Start();
             _server = server;
+            AppLog.Info("Mcp", $"MCP server listening at {server.Endpoint} · start scans {(_settings.AllowStartScans ? "allowed" : "disabled")} · " +
+                               $"allowed folders [{string.Join(", ", _settings.AllowedScanRoots ?? [])}]");
         }
         catch (HttpListenerException ex) when (ex.ErrorCode is 32 or 183 or 10048)
         {
             LastError = $"port {_settings.Port} is already in use. Choose another port in MCP settings.";
+            AppLog.Error("Mcp", $"MCP server could not start: {LastError}", ex);
         }
         catch (Exception ex)
         {
             LastError = ex.Message;
+            AppLog.Error("Mcp", "MCP server could not start", ex);
         }
     }
 
     private void StopServer()
     {
+        if (_server is not null) AppLog.Info("Mcp", $"MCP server stopping after {_server.RequestCount:N0} request(s).");
         _server?.Dispose();
         _server = null;
         _service.CancelAll();

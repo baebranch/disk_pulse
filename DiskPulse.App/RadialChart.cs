@@ -402,6 +402,7 @@ public sealed class RadialChart : FrameworkElement
             }
             catch (Exception ex)
             {
+                DiskPulse.Core.AppLog.Error("Chart", $"Could not open {node.FullPath} in File Explorer", ex);
                 MessageBox.Show($"Could not open the directory:\n{ex.Message}", "DiskPulse",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }

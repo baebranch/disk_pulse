@@ -17,6 +17,7 @@ DiskPulse is a native Windows disk-space analyzer and versioned file mirror buil
 - Versioned File Sync with preview or direct streaming sync, bounded activity events, and whole-sync progress
 - Recoverable History for replaced and destination-only content, configurable retention, and SHA-256 verification
 - Pause, resume, cancel, and fresh reconciliation after interruption; unavailable or changing source files are skipped safely and summarized
+- Duplicate Finder that groups files with identical size and extension across drives and folders, with on-demand previews
 - JSON CLI for drive discovery and scripted scans
 
 ## Requirements
@@ -65,40 +66,55 @@ CLI results are written as JSON to standard output; errors are JSON on standard 
 
 ## MCP server
 
-DiskPulse includes a [Model Context Protocol](https://modelcontextprotocol.io) server so AI assistants can start scans and ask what is using space. Turn it on from **Settings → Enable MCP server**, or configure it under **Settings → MCP server settings…** (port, access token, whether clients may start scans, and optional allowed scan folders). **Copy MCP client configuration** produces a ready-to-paste snippet:
+DiskPulse includes a [Model Context Protocol](https://modelcontextprotocol.io) server so AI assistants can start scans and ask what is using space. Turn it on from **Settings → Enable MCP server**, or configure it under **Settings → MCP server settings…** (port, whether clients may start scans, and optional allowed scan folders). **Copy MCP client configuration** produces a ready-to-paste snippet:
 
 ```json
 {
   "mcpServers": {
     "diskpulse": {
-      "url": "http://127.0.0.1:38475/mcp",
-      "headers": { "Authorization": "Bearer <your token>" }
+      "url": "http://127.0.0.1:38475/mcp"
     }
   }
 }
 ```
 
-The server is off by default, listens on `127.0.0.1` only, requires a bearer token by default, and checks the Host and Origin headers. All tools are read-only; they never modify or delete files. Tools: `list_drives`, `start_scan`, `get_scan_status`, `cancel_scan`, `list_scans`, `get_space_summary`, `find_space_hogs`, `list_directory`, `find_largest`, `search_files` (substring, glob or regex), and `summarize_by_extension`. Without a running MCP scan, queries use the last scan saved by the app.
+The server is off by default, listens on `127.0.0.1` only, and checks the Host and Origin headers so web pages cannot reach it. There is no sign-in: while it is running, any program on the computer can connect. All tools are read-only; they never modify or delete files. Tools: `list_drives`, `start_scan`, `get_scan_status`, `cancel_scan`, `list_scans`, `get_space_summary`, `find_space_hogs`, `list_directory`, `find_largest`, `search_files` (substring, glob or regex), and `summarize_by_extension`. Without a running MCP scan, queries use the last scan saved by the app.
 
 When building from source, the CLI can serve the same tools over stdio for clients that launch a local command: `dotnet run --project DiskPulse.Cli -- mcp [--read-only]`.
 
-Settings are stored in `%LOCALAPPDATA%\DiskPulse\mcp-settings.json`, including the access token, so treat that file as private.
+Settings are stored in `%LOCALAPPDATA%\DiskPulse\mcp-settings.json`.
 
 ## Saved scans and privacy
 
-Completed scans are compressed and stored per Windows user at:
+Completed scans, including scans started through the MCP server, are compressed and stored per Windows user in:
 
 ```text
-%LOCALAPPDATA%\DiskPulse\scans-v1.json.gz
+%LOCALAPPDATA%\DiskPulse\scans\
 ```
 
-The cache contains scanned filesystem paths and size metadata. It remains local and is not transmitted anywhere. Delete the file to clear saved scan history.
+Each scanned location has its own file, and the previous scan of each location is kept, so an interrupted save or an unreadable file falls back to the earlier results.
+
+## Diagnostic log
+
+Everything DiskPulse does that can fail is written to a daily log in `%LOCALAPPDATA%\DiskPulse\logs\diskpulse-YYYYMMDD.log` (open it with **Help → Open log**). This covers scans started, refused, cancelled, failed and saved; inaccessible folders, with the reason, listing the first 100 per scan and then a total; saved-scan and settings load and save failures; administrator restarts; MCP requests and tool calls; File Sync events; WPF binding errors; and any unhandled or unobserved exception with its full stack trace. The app, the CLI and an elevated instance all write to the same file, tagged with their process ID. Logs are kept for 14 days. They contain file and folder paths, stay on this computer, and are never uploaded.
+
+The cache contains scanned filesystem paths and size metadata. It remains local and is not transmitted anywhere. Delete the `scans` folder to clear saved scan history.
 
 ## Accuracy and safety
 
 Elevated scans enable Windows backup privilege and use backup-intent handles to read protected metadata without changing ownership or ACLs. Symbolic links and mount-point junctions are not followed to avoid cycles and duplicate accounting. Small amounts of filesystem metadata may not map to ordinary files or folders.
 
 DiskPulse only analyzes storage; it does not delete or modify scanned files.
+
+## Duplicate Finder
+
+Choose **Duplicate Finder** in the title-bar mode picker, check any drives, add folders with **Add folder…**, and click **Start scan**. By default, files are grouped when they have exactly the same size and the same file extension (ignoring case); names may differ, so renamed copies are found. File contents are not read, so this is fast, but such a group is marked **Size + type match**: a strong hint rather than proof.
+
+Turn on **Verify contents** to get proof. Files are then matched on size alone (any name or extension) and confirmed by reading them: each file's Windows file ID is checked so hard links to one physical file are not reported, the first and last 64 KB are hashed (which rules out nearly all non-duplicates after reading at most 128 KB each), and only files whose edges still match are hashed completely with SHA-256. Groups that pass are marked **Identical**. True duplicates have to be read in full, so verification takes longer when there are many large real copies. Cloud-only files (for example OneDrive online-only files) are skipped because reading them would download them; they, and any file that cannot be read or changes during the scan, are counted in the summary and listed in the log. Files below the minimum size (64 KB by default), zero-byte files, the Windows component store (`WinSxS`, which is made of hard links), symbolic links, and junctions are skipped. Overlapping locations are counted once.
+
+Select a group to compare its files side by side with previews. Previews are decoded at thumbnail size only for rows on screen, a bounded number are cached, and they are released as you scroll, so large result sets stay light on memory. **Show in folder** opens File Explorer with the file selected. DiskPulse never deletes or moves files.
+
+The latest completed result, and the one before it, are saved to `%LOCALAPPDATA%\DiskPulse\duplicates\` and reopen with the view. A cancelled scan keeps the previous results.
 
 ## File Sync safety
 
@@ -109,7 +125,7 @@ Source files that are locked, unavailable, or change while being synchronized ar
 ## Repository layout
 
 - `DiskPulse.App` — WPF desktop application and File Sync UI
-- `DiskPulse.Core` — scanner, models, and saved-scan storage
+- `DiskPulse.Core` — scanner, duplicate finder, models, and saved-scan storage
 - `DiskPulse.Sync` — versioned mirror engine, History retention, and sync models
 - `DiskPulse.Mcp` — MCP server (HTTP and stdio transports) and scan query tools
 - `DiskPulse.Cli` — JSON command-line interface
