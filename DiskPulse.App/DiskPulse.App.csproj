@@ -8,10 +8,17 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Becomes the EXE's FileDescription, which Windows shows as the app name in Start, search and Task Manager.
+         It defaults to the assembly name, "DiskPulse.App". -->
+    <AssemblyTitle>DiskPulse</AssemblyTitle>
+    <!-- The Windows 10 SDK target gives access to the Windows toast notification APIs. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <!-- Still runs on Windows 10 version 1809 and later. -->
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <!-- System.Drawing is still used to read file icons for Duplicate Finder previews. -->
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>

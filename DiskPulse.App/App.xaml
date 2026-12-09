@@ -1,6 +1,7 @@
 ﻿<Application x:Class="DiskPulse.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:DiskPulse.App">
     <Application.Resources>
         <!-- These defaults are replaced at runtime when Light/Dark/System changes. -->
         <SolidColorBrush x:Key="AppBackgroundBrush" Color="#F5F7FA"/>
@@ -48,26 +49,58 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- The one template for every text field. Height comes from the content (with a minimum), the text is
+             centred, and the focus ring is drawn on top rather than thickening the border, so focusing a field
+             never shrinks the space for its text. Options are attached properties (see InputBehaviors):
+             local:InputBehaviors.Placeholder, .IsSearch and .DigitsOnly. -->
         <Style TargetType="TextBox">
             <Setter Property="Background" Value="{DynamicResource InputBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}"/>
             <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
-            <Setter Property="Padding" Value="7,5"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Template">
                 <Setter.Value><ControlTemplate TargetType="TextBox">
-                    <Border x:Name="InputChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
-                        <ScrollViewer x:Name="PART_ContentHost"/>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="InputChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="4"/>
+                        <Border x:Name="FocusRing" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2" CornerRadius="4"
+                                Visibility="Collapsed" IsHitTestVisible="False"/>
+                        <Grid Margin="{TemplateBinding Padding}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="SearchGlyph" Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                       Margin="0,0,6,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}"
+                                       Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <TextBlock x:Name="PlaceholderText" Grid.Column="1" Margin="2,0,0,0"
+                                       Text="{TemplateBinding local:InputBehaviors.Placeholder}"
+                                       VerticalAlignment="{TemplateBinding VerticalContentAlignment}" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource MutedTextBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <ScrollViewer x:Name="PART_ContentHost" Grid.Column="1" Focusable="False"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Grid>
+                    </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="local:InputBehaviors.IsSearch" Value="True"><Setter TargetName="SearchGlyph" Property="Visibility" Value="Visible"/></Trigger>
+                        <Trigger Property="Text" Value=""><Setter TargetName="PlaceholderText" Property="Visibility" Value="Visible"/></Trigger>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="InputChrome" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="InputChrome" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/><Setter TargetName="InputChrome" Property="BorderThickness" Value="2"/></Trigger>
-                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="InputChrome" Property="Opacity" Value="0.45"/></Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate></Setter.Value>
             </Setter>
+            <Style.Triggers>
+                <!-- Multi-line fields start at the top with a little breathing room. -->
+                <Trigger Property="AcceptsReturn" Value="True">
+                    <Setter Property="VerticalContentAlignment" Value="Top"/>
+                    <Setter Property="Padding" Value="8,6"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style TargetType="ComboBox">
             <Setter Property="Background" Value="{DynamicResource InputBrush}"/>

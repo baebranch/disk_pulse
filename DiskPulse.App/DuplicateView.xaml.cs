@@ -50,6 +50,9 @@ public partial class DuplicateView : UserControl
     {
         InitializeComponent();
         LocationList.ItemsSource = _locations;
+        // Filters the shared view rather than the collection, so hidden locations keep their checked state.
+        System.Windows.Data.CollectionViewSource.GetDefaultView(_locations).Filter = item =>
+            item is LocationItem location && MatchesLocationFilter(location);
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
         _timer.Tick += (_, _) => ReportProgress();
 
@@ -126,6 +129,17 @@ public partial class DuplicateView : UserControl
         if (e.PropertyName == nameof(LocationItem.IsSelected)) SaveSettings();
     }
 
+    private bool MatchesLocationFilter(LocationItem location)
+    {
+        var filter = LocationFilterBox?.Text.Trim();
+        return string.IsNullOrEmpty(filter) ||
+               location.Label.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+               location.Path.Contains(filter, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void LocationFilter_Changed(object sender, TextChangedEventArgs e) =>
+        System.Windows.Data.CollectionViewSource.GetDefaultView(_locations).Refresh();
+
     private void RefreshLocations_Click(object sender, RoutedEventArgs e)
     {
         var selected = _locations.Where(l => l.IsSelected).Select(l => l.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -140,6 +154,8 @@ public partial class DuplicateView : UserControl
     {
         var dialog = new OpenFolderDialog { Title = "Choose folders to search for duplicates", Multiselect = true };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        // Clear any filter so the folders just added are visible.
+        LocationFilterBox.Clear();
 
         foreach (var chosen in dialog.FolderNames)
         {

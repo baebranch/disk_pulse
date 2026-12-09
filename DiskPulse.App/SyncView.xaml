@@ -1,6 +1,7 @@
 <UserControl x:Class="DiskPulse.App.SyncView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:DiskPulse.App"
     Background="{DynamicResource AppBackgroundBrush}"
     Foreground="{DynamicResource TextBrush}">
     <UserControl.Resources>
@@ -68,14 +69,16 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Text="Source" VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"/>
-                    <TextBox x:Name="SourcePathBox" Grid.Row="0" Grid.Column="1" MinHeight="34" Padding="7,0"
-                             VerticalContentAlignment="Center" TextChanged="SyncInput_Changed" ToolTip="Authoritative source directory"/>
+                    <TextBox x:Name="SourcePathBox" Grid.Row="0" Grid.Column="1"
+                             TextChanged="SyncInput_Changed" ToolTip="Authoritative source directory"
+                             local:InputBehaviors.Placeholder="Folder to copy from"/>
                     <Button x:Name="BrowseSourceButton" Grid.Row="0" Grid.Column="2" Content="Browse…"
                             MinHeight="32" Margin="8,0,0,0" Click="BrowseSource_Click"/>
 
                     <TextBlock Grid.Row="2" Text="Destination" VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"/>
-                    <TextBox x:Name="DestinationPathBox" Grid.Row="2" Grid.Column="1" MinHeight="34" Padding="7,0"
-                             VerticalContentAlignment="Center" TextChanged="SyncInput_Changed" ToolTip="Active mirror directory"/>
+                    <TextBox x:Name="DestinationPathBox" Grid.Row="2" Grid.Column="1"
+                             TextChanged="SyncInput_Changed" ToolTip="Active mirror directory"
+                             local:InputBehaviors.Placeholder="Folder to mirror into"/>
                     <Button x:Name="BrowseDestinationButton" Grid.Row="2" Grid.Column="2" Content="Browse…"
                             MinHeight="32" Margin="8,0,0,0" Click="BrowseDestination_Click"/>
 
@@ -83,9 +86,10 @@
                         <CheckBox x:Name="VerifyCopiesCheck" Content="Verify copied files with SHA-256" IsChecked="True"
                                   VerticalAlignment="Center" Checked="SyncInput_Changed" Unchecked="SyncInput_Changed"/>
                         <TextBlock Text="Keep history for" Margin="24,0,7,0" VerticalAlignment="Center"/>
-                        <TextBox x:Name="RetentionDaysBox" Width="64" MinHeight="34" Padding="7,0" Text="30"
-                                 TextAlignment="Center" VerticalContentAlignment="Center"
-                                 TextChanged="SyncInput_Changed" ToolTip="1 to 3650 days"/>
+                        <TextBox x:Name="RetentionDaysBox" Width="64" Text="30" TextAlignment="Center" MaxLength="4"
+                                 local:InputBehaviors.DigitsOnly="True"
+                                 TextChanged="SyncInput_Changed" ToolTip="1 to 3650 days"
+                                 AutomationProperties.Name="Days to keep history"/>
                         <TextBlock Text="days" Margin="7,0,0,0" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Grid>

@@ -31,7 +31,7 @@ The self-contained `win-x64` release executable includes the .NET runtime. DiskP
 
 ```powershell
 dotnet build DiskPulse.slnx --configuration Release
-DiskPulse.App\bin\Release\net10.0-windows\DiskPulse.App.exe
+DiskPulse.App\bin\Release\net10.0-windows10.0.19041.0\DiskPulse.App.exe
 ```
 
 In Kiro or VS Code, run **Tasks: Run Build Task** and choose Debug or Release.
@@ -83,6 +83,10 @@ The server is off by default, listens on `127.0.0.1` only, and checks the Host a
 When building from source, the CLI can serve the same tools over stdio for clients that launch a local command: `dotnet run --project DiskPulse.Cli -- mcp [--read-only]`.
 
 Settings are stored in `%LOCALAPPDATA%\DiskPulse\mcp-settings.json`.
+
+## Notifications
+
+When a scan, duplicate search or sync finishes, DiskPulse shows a Windows toast notification. It stays in Notification Center (Win+N) until you clear it. Clicking it while DiskPulse is running brings the window to the front. Because the release is a portable EXE with no installer, DiskPulse registers its name and icon for the current user under `HKCU\Software\Classes\AppUserModelId\DiskPulse.App`. Its icon is saved as `%LOCALAPPDATA%\DiskPulse\notification-icon.png`. No administrator rights are needed. To turn notifications off, or change how they appear, go to **Settings → System → Notifications → DiskPulse**. To remove the registration, delete that registry key.
 
 ## Saved scans and privacy
 

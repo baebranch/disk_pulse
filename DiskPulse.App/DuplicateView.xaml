@@ -20,6 +20,46 @@
             <Setter Property="MinHeight" Value="34"/>
             <Setter Property="Margin" Value="0,0,8,0"/>
         </Style>
+        <!-- Quiet, borderless icon button for removing a row: a muted glyph that strengthens when its row is hovered,
+             with a soft rounded highlight on hover and a red glyph when pointed at directly. -->
+        <Style x:Key="RowRemoveButton" TargetType="Button">
+            <Setter Property="Width" Value="24"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
+            <Setter Property="Opacity" Value="0.6"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="4">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SurfaceAltBrush}"/>
+                                <Setter Property="Foreground" Value="#D13438"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectionBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SurfaceAltBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                    <Setter Property="Opacity" Value="1"/>
+                </DataTrigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="Opacity" Value="1"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="DupIconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Width" Value="28"/>
             <Setter Property="Height" Value="28"/>
@@ -134,6 +174,10 @@
                             <fluent:FluentIcon Icon="ArrowClockwise" IconSize="Size16" Foreground="{DynamicResource TextBrush}"/>
                         </Button>
                     </Grid>
+                    <TextBox x:Name="LocationFilterBox" DockPanel.Dock="Top" Margin="0,0,0,8" TextChanged="LocationFilter_Changed"
+                             ToolTip="Filter drives and folders"
+                             local:InputBehaviors.IsSearch="True" local:InputBehaviors.Placeholder="Filter locations"
+                             AutomationProperties.Name="Filter locations"/>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                         <TextBlock Text="Minimum file size" Margin="0,0,0,4"/>
                         <ComboBox x:Name="MinSizeCombo" SelectionChanged="Option_Changed"
@@ -172,9 +216,12 @@
                                                        Style="{StaticResource MutedText}" FontSize="11"/>
                                         </Grid>
                                     </CheckBox>
-                                    <Button Grid.Column="1" Content="✕" Click="RemoveLocation_Click" Padding="6,0" Margin="4,0,0,0"
-                                            MinHeight="24" ToolTip="Remove this folder from the list" Visibility="{Binding RemoveVisibility}"
-                                            AutomationProperties.Name="Remove folder"/>
+                                    <Button Grid.Column="1" Style="{StaticResource RowRemoveButton}" Click="RemoveLocation_Click"
+                                            Margin="4,0,0,0" ToolTip="Remove this folder from the list" Visibility="{Binding RemoveVisibility}"
+                                            AutomationProperties.Name="Remove folder">
+                                        <fluent:FluentIcon Icon="Dismiss" IconSize="Size16"
+                                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </Button>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -205,10 +252,11 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="FilterBox" Height="30" TextChanged="Filter_Changed"
+                                    <TextBox x:Name="FilterBox" TextChanged="Filter_Changed"
                                              ToolTip="Show only groups with a file whose path contains this text"
+                                             local:InputBehaviors.IsSearch="True" local:InputBehaviors.Placeholder="Filter groups by path"
                                              AutomationProperties.Name="Filter groups"/>
-                                    <ComboBox x:Name="SortCombo" Grid.Column="1" Width="150" Height="30" Margin="8,0,0,0"
+                                    <ComboBox x:Name="SortCombo" Grid.Column="1" Width="150" Margin="8,0,0,0"
                                               SelectionChanged="Sort_Changed" AutomationProperties.Name="Sort groups">
                                         <ComboBoxItem Content="Most reclaimable" Tag="Reclaimable" IsSelected="True"/>
                                         <ComboBoxItem Content="Largest files" Tag="Size"/>

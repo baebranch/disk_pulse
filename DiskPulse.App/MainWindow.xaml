@@ -367,7 +367,9 @@
                                                    Foreground="{DynamicResource TextBrush}"/>
                             </Button>
                         </Grid>
-                        <TextBox x:Name="DriveFilterBox" Height="32" TextChanged="DriveFilterBox_TextChanged" ToolTip="Filter mounted drives" Margin="0,0,0,8"/>
+                        <TextBox x:Name="DriveFilterBox" TextChanged="DriveFilterBox_TextChanged" ToolTip="Filter drives and folders" Margin="0,0,0,8"
+                                 local:InputBehaviors.IsSearch="True" local:InputBehaviors.Placeholder="Filter locations"
+                                 AutomationProperties.Name="Filter scan locations"/>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                         <CheckBox x:Name="HiddenCheck" IsChecked="True" Content="Include hidden &amp; system files"/>
@@ -422,14 +424,52 @@
                                 <fluent:FluentIcon Icon="ArrowClockwise" IconSize="Size20" Foreground="{DynamicResource TextBrush}"/>
                             </Button>
                         </StackPanel>
-                        <TextBox Panel.ZIndex="1" x:Name="ResultFilterBox" HorizontalAlignment="Right" VerticalAlignment="Top" Width="220" Height="32" Margin="0,6,6,0"
-                                 TextChanged="ResultFilterBox_TextChanged" ToolTip="Filter items in the current directory"/>
+                        <TextBox Panel.ZIndex="1" x:Name="ResultFilterBox" HorizontalAlignment="Right" VerticalAlignment="Top" Width="220" Margin="0,6,6,0"
+                                 TextChanged="ResultFilterBox_TextChanged" ToolTip="Filter items in the current directory"
+                                 local:InputBehaviors.IsSearch="True" local:InputBehaviors.Placeholder="Filter this folder"
+                                 AutomationProperties.Name="Filter items in the current directory"/>
                         <StackPanel x:Name="ChartInfoPanel" Panel.ZIndex="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10" MaxWidth="460">
                             <TextBlock x:Name="CurrentPathText" Text="No scan selected" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                             <TextBlock x:Name="SummaryText" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0"/>
                         </StackPanel>
                         <TextBlock x:Name="ScanMetadataText" Panel.ZIndex="1" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                    Margin="10" Foreground="{DynamicResource MutedTextBrush}" FontSize="11" TextAlignment="Right"/>
+                        <!-- Covers the chart while a saved scan is read from disk; it also blocks clicks on stale segments. -->
+                        <Border x:Name="LoadingOverlay" Panel.ZIndex="2" Visibility="Collapsed" Background="{DynamicResource SurfaceBrush}"
+                                Opacity="0.94" CornerRadius="6">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Grid Width="44" Height="44" HorizontalAlignment="Center">
+                                    <Ellipse Stroke="{DynamicResource BorderBrush}" StrokeThickness="4"/>
+                                    <!-- A quarter arc rotated forever while the overlay is visible. -->
+                                    <Path Stroke="{DynamicResource AccentBrush}" StrokeThickness="4" StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" Data="M 22,2 A 20,20 0 0 1 42,22" RenderTransformOrigin="0.5,0.5">
+                                        <Path.RenderTransform><RotateTransform/></Path.RenderTransform>
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsVisible" Value="True">
+                                                        <Trigger.EnterActions>
+                                                            <BeginStoryboard x:Name="SpinStoryboard">
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                                                                     From="0" To="360" Duration="0:0:0.9" RepeatBehavior="Forever"/>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.EnterActions>
+                                                        <Trigger.ExitActions><StopStoryboard BeginStoryboardName="SpinStoryboard"/></Trigger.ExitActions>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                </Grid>
+                                <TextBlock x:Name="LoadingText" Margin="0,14,0,0" HorizontalAlignment="Center" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" MaxWidth="420"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock Text="Large drives can take a few seconds." Margin="0,4,0,0" HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource MutedTextBrush}" FontSize="11"/>
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </Border>
                 <Border Grid.Row="2" Style="{StaticResource PanelBorder}" Padding="1">

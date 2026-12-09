@@ -1,6 +1,5 @@
 using DiskPulse.Sync;
 using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -11,12 +10,8 @@ public sealed class SyncViewRenderingTests
     [Fact]
     public void ReadOnlyProgressRow_RendersWithoutTwoWayBindingFailure()
     {
-        RunOnStaThread(() =>
+        WpfTest.Run(() =>
         {
-            var application = new App();
-            application.InitializeComponent();
-            try
-            {
                 var view = new SyncView();
                 var list = Assert.IsType<ListView>(view.FindName("PlanList"));
                 var summary = Assert.IsType<TextBlock>(view.FindName("PlanSummaryText"));
@@ -44,26 +39,7 @@ public sealed class SyncViewRenderingTests
                 view.Measure(new Size(1200, 800));
                 view.Arrange(new Rect(0, 0, 1200, 800));
                 view.UpdateLayout();
-            }
-            finally
-            {
-                application.Shutdown();
-            }
         });
-    }
-
-    private static void RunOnStaThread(Action action)
-    {
-        Exception? failure = null;
-        var thread = new Thread(() =>
-        {
-            try { action(); }
-            catch (Exception ex) { failure = ex; }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "WPF rendering test timed out.");
-        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     private sealed class ReadOnlyProgressRow

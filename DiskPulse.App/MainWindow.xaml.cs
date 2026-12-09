@@ -418,6 +418,8 @@ public partial class MainWindow : Window
 
     private async Task StartScanAsync(IReadOnlyList<string> paths)
     {
+        // A saved scan may still be loading; the live scan replaces it on screen.
+        HideLoading();
         if (_scanCancellation is not null)
             AppLog.Warn("Scanner", $"Starting a new scan cancels scan #{_activeScanId}, which is still running.");
         _scanCancellation?.Cancel();
@@ -502,6 +504,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        HideLoading();
         if (_scanCancellation is not null)
             AppLog.Warn("Scanner", $"Directory refresh cancels scan #{_activeScanId}, which is still running.");
         _scanCancellation?.Cancel();
@@ -992,8 +995,29 @@ public partial class MainWindow : Window
     {
         if (_restoringSavedState || _scanCancellation is not null) return;
 
-        // Several selection changes can arrive quickly; only the latest request may update the screen.
+        // Several selection changes can arrive quickly; only the latest request may update the screen. A newer
+        // request takes over the loading indicator, so an older one never hides or leaves it behind.
         var version = ++_savedLoadVersion;
+        HideLoading();
+        try { await ShowSelectedSavedScanCoreAsync(version); }
+        finally
+        {
+            // Hide after the chart has had a chance to render, so the spinner covers the whole wait.
+            if (version == _savedLoadVersion)
+                _ = Dispatcher.BeginInvoke(() => { if (version == _savedLoadVersion) HideLoading(); }, DispatcherPriority.Background);
+        }
+    }
+
+    private void ShowLoading(string message)
+    {
+        LoadingText.Text = message;
+        LoadingOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void HideLoading() => LoadingOverlay.Visibility = Visibility.Collapsed;
+
+    private async Task ShowSelectedSavedScanCoreAsync(int version)
+    {
         var selectedPaths = _drives.Where(drive => drive.IsSelected).Select(drive => drive.RootPath).ToArray();
         var saved = selectedPaths
             .Select(path => _savedRoots.TryGetValue(Path.GetFullPath(path), out var info) ? info : null)
@@ -1017,9 +1041,11 @@ public partial class MainWindow : Window
         var loaded = new List<LoadedScan>();
         if (needed.Count > 0)
         {
-            StatusText.Text = needed.Count == 1
+            var loadingMessage = needed.Count == 1
                 ? $"Loading saved scan of {needed[0].RootPath}…"
                 : $"Loading {needed.Count:N0} saved scans…";
+            StatusText.Text = loadingMessage;
+            ShowLoading(loadingMessage);
             loaded = await Task.Run(() => needed.Select(ScanCacheStore.LoadRoot).Where(l => l is not null).Cast<LoadedScan>().ToList());
             if (version != _savedLoadVersion || _scanCancellation is not null)
             {

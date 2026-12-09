@@ -4,6 +4,23 @@ All notable changes to DiskPulse are documented here. Versions follow [Semantic 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-09
+
+### Added
+- Completion notifications are now Windows toast notifications. They show DiskPulse's name and icon, stay in Notification Center until cleared, follow Windows notification settings, and bring DiskPulse to the front when clicked while it is running. They replace the legacy tray balloon, so DiskPulse no longer adds an icon to the system tray.
+- A loading spinner covers the chart while a saved scan is read from disk, so a large drive no longer looks unresponsive.
+- The Duplicate Finder's location list has the same filter box as the Disk Scanner.
+
+### Changed
+- All text fields share one style with placeholder hints, and search fields show a search icon.
+- The File Sync history field and the MCP port field accept digits only, whether typed or pasted.
+- Windows shows the app as "DiskPulse" in Start, search and Task Manager instead of "DiskPulse.App".
+- The button for removing an added folder in the Duplicate Finder is a quiet icon button that matches the rest of the app.
+- The app targets the Windows 10 SDK (`net10.0-windows10.0.19041.0`) for toast notifications. It still runs on Windows 10 version 1809 and later.
+
+### Fixed
+- Search and filter fields no longer clip the bottom of their text.
+
 ## [1.2.0] - 2026-12-08
 
 ### Added
